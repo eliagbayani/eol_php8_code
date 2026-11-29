@@ -149,7 +149,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_temp_dir = '';
         $this->conv_debug = array();
         $this->conv_columns = array();
-        $this->conv_ref_used = array(); // referenceIDs used in Traits.tsv and (Nov 28, 2026) Taxon.tsv
+        $this->conv_ref_used = array(); // referenceIDs used in Traits.tsv (Nov 29, 2026: not Taxon.tsv, which has no referenceID any more)
         $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of Traits.tsv and Taxon.tsv
         $this->conv_summary  = array(); // (Nov 28, 2026) Sources.tsv rows: identifier => array(type, in the master?) for the summary tables
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
@@ -308,12 +308,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if(!in_array('source', $cols)) $cols[] = 'source';
         }
         $url = array('moved' => 0, 'appended' => 0, 'already there' => 0);
+        // (Nov 29, 2026) no referenceID in Taxon.tsv: a taxon's references are not Sources (none of the 21 Zenodo TraitBank datasets has one in
+        // its taxon file). The column is left out, and its references don't go into Sources.tsv (only Traits.tsv's referenceID does).
+        $has_taxon_ref = in_array('referenceID', $cols);
+        if($has_taxon_ref) $cols = array_values(array_diff($cols, array('referenceID')));
         $order = array_merge(array_values(array_intersect(self::TAXON_COLUMNS, $cols)), array_values(array_diff($cols, self::TAXON_COLUMNS)));
 
         $f = Functions::file_open($file, "w");
         fwrite($f, implode("\t", $order) . "\n");
         self::conv_report_new_columns('Taxon.tsv', $order, $GLOBALS['taxon_columns']);
-        $taxa = array(); $written = 0; $taxon_ref_changed = 0;
+        $taxa = array(); $written = 0; $taxon_ref_rows = 0; $taxon_ref_ids = array();
         foreach(self::conv_table_rows($meta) as list($line, $rec)) {
             if($has_eolid) { $rec['taxonKey'] = $rec['EOLid']; unset($rec['EOLid']); }
             if(isset($rec['higherClassification'])) $rec['higherClassification'] = trim($rec['higherClassification'], "| "); // 'Animalia|...|Ranidae|' -> 'Animalia|...|Ranidae'
@@ -338,10 +342,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $rec['source'] = self::conv_merge_values($s, array($u));
                 unset($rec['furtherInformationURL']);
             }
-            if(isset($rec['referenceID']) && $rec['referenceID'] !== '') { // (Nov 28, 2026) as in Traits.tsv: ";" -> "|"; its references go into Sources.tsv
-                $new = self::conv_reference_ids($rec['referenceID']);
-                if($new !== $rec['referenceID']) { $taxon_ref_changed++; $rec['referenceID'] = $new; }
-                foreach(explode('|', $rec['referenceID']) as $id) if($id !== '') $this->conv_ref_used[$id] = '';
+            if($has_taxon_ref && trim((string) $rec['referenceID']) !== '') { // (Nov 29, 2026) left out: counted for the report only
+                $taxon_ref_rows++;
+                foreach(explode('|', self::conv_reference_ids($rec['referenceID'])) as $id) if($id !== '') $taxon_ref_ids[$id] = '';
             }
             self::conv_collect_source((string) @$rec['source']);
             $out = array();
@@ -353,7 +356,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         fclose($f);
         echo "\nTaxon.tsv: [" . number_format($written) . "] rows" . ($has_eolid ? ", EOLid renamed taxonKey" : '') . ".\n";
         $this->conv_debug["Counts"]["Taxon.tsv rows: " . number_format($written) . ($has_eolid ? " (EOLid renamed taxonKey)" : '')] = '';
-        if(in_array('referenceID', $order)) { $l = "Taxon.tsv referenceID: ';' changed to '|' in " . number_format($taxon_ref_changed) . " rows"; echo "$l\n"; $this->conv_debug["Counts"][$l] = ''; }
+        if($has_taxon_ref) {
+            $l = "Taxon.tsv: referenceID left out (a taxon's references are not Sources): it had " . number_format(count($taxon_ref_ids)) . " distinct reference IDs in " .
+                 number_format($taxon_ref_rows) . " rows; they're not in Sources.tsv unless Traits.tsv uses them too";
+            echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
+        }
         if($has_url) {
             $l = "Taxon.tsv: furtherInformationURL put in source in " . number_format($url['moved']) . " rows (appended with \"|\" to an existing source in " .
                  number_format($url['appended']) . "; already in source, not repeated, in " . number_format($url['already there']) . ")";
@@ -666,7 +673,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             foreach(array('identifier', 'full_reference') as $c) if(!in_array($c, $cols)) { fclose($f); self::conv_exit("Reference table [" . basename($meta->file_uri) . "] has no [$c] column."); }
             foreach(self::conv_table_rows($meta) as list($line, $rec)) {
                 $id = $rec['identifier'];
-                if((!isset($this->conv_ref_used[$id]) && !isset($this->conv_src_used[$id])) || isset($written[$id])) continue; // not used as referenceID (Traits.tsv, Taxon.tsv) or source, or a duplicate identifier (first kept)
+                if((!isset($this->conv_ref_used[$id]) && !isset($this->conv_src_used[$id])) || isset($written[$id])) continue; // not used as referenceID (Traits.tsv) or source, or a duplicate identifier (first kept)
                 $full = trim(preg_replace('/\s+/', ' ', $rec['full_reference'])); // no tabs or line breaks inside a field
                 if($full === '') { $blank++; $this->conv_debug["Sources.tsv: blank citation (written anyway)"][$id] = ''; }
                 fwrite($f, "$id\t$full\n");
@@ -696,7 +703,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             }
             fclose($h);
         }
-        $lines = array("Sources.tsv rows: " . number_format(count($written) + $people) . ": references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv and Taxon.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
+        $lines = array("Sources.tsv rows: " . number_format(count($written) + $people) . ": references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
                            . "; contributors kept, with their name: " . number_format($people),
                        $shared_file ? "References already in the master sources.tsv: " . number_format($in_shared) . " (same citation: " . number_format($in_shared - $differs) . ", different: " . number_format($differs) . "); new: " . number_format(count($written) - $in_shared)
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared");

@@ -147,7 +147,7 @@ function dataset_folders()
     return $n;
 }
 function master_file()
-{   // our local master: TB_files/22776838_References/input_files/sources.tsv, or null when this server has no copy yet
+{   // our local master: TB_files/22776838_Sources/input_files/sources.tsv, or null when this server has no copy yet
     $files = glob(CONTENT_RESOURCE_LOCAL_PATH . "TB_files/" . REF_CONCEPT_ID . "_*/input_files/sources.tsv");
     return $files ? $files[0] : null;
 }

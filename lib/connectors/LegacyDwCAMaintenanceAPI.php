@@ -661,7 +661,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
     }
     private function conv_write_references($meta, $file, $names = array())
-    {   // reference table -> Sources.tsv (identifier, citation, as the master TB_files/22776838_References/input_files/sources.tsv):
+    {   // reference table -> Sources.tsv (identifier, citation, as the master TB_files/22776838_Sources/input_files/sources.tsv):
         // only the references Traits.tsv uses, in the order of the reference table; compared with the master sources.tsv.
         // (Nov 27, 2026) then the contributors kept, with their name as citation ($names: id => name). Was References.tsv (identifier, full_reference).
         $topic = "Sources.tsv";
@@ -687,7 +687,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $missing = array_diff_key($this->conv_ref_used, $written);
         foreach(array_keys($missing) as $id) $this->conv_debug["Sources.tsv: referenceID used in Traits.tsv but not in the reference table"][$id] = '';
 
-        // compared with the master sources (TB_files/22776838_References/input_files/sources.tsv)
+        // compared with the master sources (TB_files/22776838_Sources/input_files/sources.tsv)
         $shared_file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
         $this->conv_master_found = (bool) $shared_file;
         $in_shared = 0; $differs = 0; $in_master = array(); // (Nov 28, 2026) identifier => '' for the references already in the master

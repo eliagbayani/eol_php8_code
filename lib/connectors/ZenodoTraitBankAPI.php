@@ -310,7 +310,7 @@ class ZenodoTraitBankAPI
     }
     private function restore_protected_files($saved, $dest_dir, $concept_id)
     {   // after extraction/download: move Zenodo's new copy (if any) beside the folder, then put our local file back
-        // e.g. TB_files/22776838_References/sources_from_zenodo_record23100000.tsv -- outside input_files/, so get_generic_file_path() never uses it
+        // e.g. TB_files/22776838_Sources/sources_from_zenodo_record23100000.tsv -- outside input_files/, so get_generic_file_path() never uses it
         if (!empty($this->param['overwrite_protected_files_YN'])) { // our local file was replaced by Zenodo's copy on purpose
             foreach (self::PROTECTED_INPUT_FILES[(string) $concept_id] ?? array() as $filename) $this->copy_to_github_folder($dest_dir . $filename);
         }
@@ -332,7 +332,7 @@ class ZenodoTraitBankAPI
     }
     /* ---------- Sync merge (3-way): applies Zenodo's additions, changes AND deletions to our local protected file ----------
        base   = the Zenodo version we last synced with, kept beside the dataset folder, e.g.
-                TB_files/22776838_References/sources_zenodo_base_record23682595.tsv
+                TB_files/22776838_Sources/sources_zenodo_base_record23682595.tsv
        Zenodo = Zenodo's new copy (sources_from_zenodo_record<N>.tsv); local = our master in input_files/
        Rows are compared as (identifier, rest of the row) pairs:
          in base, not on Zenodo  -> deleted on Zenodo  -> removed from local too
@@ -550,7 +550,7 @@ class ZenodoTraitBankAPI
     }
     protected function find_unmerged_zenodo_copies($local_file, $filename)
     {   // Zenodo copies saved by restore_protected_files() beside the dataset folder, newest first; merged ones end in _merged
-        // e.g. TB_files/22776838_References/sources_from_zenodo_record23100000.tsv
+        // e.g. TB_files/22776838_Sources/sources_from_zenodo_record23100000.tsv
         $folder = dirname(dirname($local_file));
         $stem = pathinfo($filename, PATHINFO_FILENAME); $ext = pathinfo($filename, PATHINFO_EXTENSION);
         $copies = array_filter(glob("$folder/{$stem}_from_zenodo_*.$ext") ?: array(), fn($f) => !str_ends_with($f, "_merged.$ext"));
@@ -613,7 +613,7 @@ class ZenodoTraitBankAPI
     }
     function upload_new_version_to_zenodo($concept_id, $local_file, $options = array())
     {   /* Uploads $local_file to a Zenodo dataset as a new version, e.g.
-            upload_new_version_to_zenodo(22776838, '.../22776838_References/input_files/sources.tsv')
+            upload_new_version_to_zenodo(22776838, '.../22776838_Sources/input_files/sources.tsv')
         Steps: new-version draft of the latest version -> replace the file of the same name (other files are kept, as Zenodo
                copies them into the draft) -> publication_date = today [+ version label] -> publish only if asked.
         $options:
@@ -1205,7 +1205,7 @@ class ZenodoTraitBankAPI
     function get_dataset_folder_name($concept_id, $title)
     {   // e.g. (23067562, "Biochemistry and Natural Products") -> "23067562_Bioc_and_Natu_Prod"
         // The name comes from Zenodo's title, but a folder we already have is kept when the title changes (Nov 29, 2026):
-        // e.g. References (22776838) was renamed "Sources" on Zenodo on Nov 27, 2026 -> we keep using 22776838_References/.
+        // e.g. References (22776838) was renamed "Sources" on Zenodo on Nov 27, 2026: until our folder was renamed to 22776838_Sources/ (Nov 29, 2026), 22776838_References/ was kept.
         // Otherwise the tools would look in a new, empty folder, and a download would put a second master there.
         //   1. the title's folder exists -> it
         //   2. else exactly one raw folder [concept_id]_* exists (not a processed *_TraitBank one) -> that one

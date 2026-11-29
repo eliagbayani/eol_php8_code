@@ -72,7 +72,7 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "sour
         Reported: values read, IDs kept and left out (by kind, with examples), already in the master, new to it, with no name.
       - Columns: measurementID, taxonID, scientificName, taxonKey, the other MoF columns, the new columns, then source and referenceID.
     - Sources.tsv (was References.tsv) = the reference table (reference.tab): identifier, citation, as the master sources
-      (TB_files/22776838_References/input_files/sources.tsv), only the references used as referenceID in Traits.tsv (Nov 29, 2026:
+      (TB_files/22776838_Sources/input_files/sources.tsv), only the references used as referenceID in Traits.tsv (Nov 29, 2026:
       never a taxon's referenceID), or in a source column of Traits.tsv or Taxon.tsv; then the contributors kept.
       Reported: referenceIDs not in the reference table, and how many are already in the master sources.tsv (same or different citation).
       Sources.tsv summary (Nov 28, 2026), on screen and at the end of the report:

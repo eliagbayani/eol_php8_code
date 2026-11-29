@@ -56,16 +56,18 @@ Rules:
 
 References (Nov 20, 2026): each reference's identifier is replaced by its DOI as a link (DOI_URL, e.g. https://doi.org/10.1093/jn/44.1.43),
 found by Full Reference Search (FullReferenceSearchAPI::find_DOI(), the same code and the same CrossRef/DataCite cache as the tool).
-  - Only the references the MoF or the associations use are searched (Nov 26, 2026): those whose identifier is in a MoF or Association
-    referenceID (several joined by ';' or '|'). A reference used only by media, occurrences or taxa keeps its identifier
-    ('not searched (not used by the MoF or associations)').
+  - Taxon's referenceID column is removed (Nov 29, 2026), first, in every pass: taxa's references are not searched (below), and a reference
+    used only by taxa is then unused, so it is trimmed from reference.tab. The run log and debug report give the number of taxa that had one.
+  - Only the references the MoF, associations or occurrences use are searched (Nov 26, 2026; occurrences added Nov 29, 2026):
+    those whose identifier is in a referenceID (several joined by ';' or '|') of a kept MoF or Association row or a kept occurrence (rule 6).
+    A reference used only by another table (e.g. media) or only as a source keeps its identifier ('not searched (not used as referenceID by the MoF, associations or occurrences)').
   - reference.tab is trimmed first (Nov 26, 2026): only the rows whose identifier is used as a referenceID or source in the MoF
     (measurement_or_fact[_specific].tab), Association, Taxon or Occurrence (occurrence[_specific].tab) are kept; the others are removed
     (not searched, not written). Nov 27, 2026: checked against the rows that are written: the kept MoF and association rows (rules 1-4, 8),
-    the occurrences they keep (rule 6), every taxon, and every row of the other extensions (e.g. media). So no reference a written row uses
+    the occurrences they keep (rule 6), every taxon (its source; Nov 29, 2026: no longer its referenceID), and every row of the other extensions (e.g. media). So no reference a written row uses
     is removed, and no orphan is left: the run log and debug report say "reference.tab: N rows written, orphans (used by no written row): 0".
   - Only 'matched' and 'possible' DOIs are used; 'not found', 'skipped' and 'error' references keep their identifier.
-  - Every referenceID (MoF, Association, Occurrence, Taxon; several IDs joined by ';' too) is changed the same way, so no link breaks.
+  - Every referenceID (MoF, Association, Occurrence; several IDs joined by ';' too) is changed the same way, so no link breaks.
   - A ';' in a DOI (old SICI DOIs, e.g. 10.1656/1528-7092(2003)002[0159:ANSOEC]2.0.CO;2) is written as %3B, since ';' separates referenceIDs;
     https://doi.org/...2.0.CO%3B2 opens the same page.
   - Two references with the same DOI are merged: one row is kept, and every ID points to it (Nov 22, 2026: the better one, not just the first):
@@ -109,7 +111,7 @@ Passes:
   Then the references (Nov 27, 2026: after pass 1, so only the rows that will be written count):
     'collect_used_refs' - the identifiers used as referenceID or source by the rows that will be written, in every table (mof_kept(),
       assoc_kept()); the references not in it are removed from reference.tab.
-    'collect_mof_refs' - the identifiers of the references the kept MoF and association rows use: only these get a DOI lookup.
+    'collect_mof_refs' - the referenceIDs of the kept MoF and association rows, and the kept occurrences: only these get a DOI lookup (not the taxa).
     'collect_ref' - looks up the DOI of each of those references (Full Reference Search): fills ref_map (old identifier => DOI_URL).
   Pass 2 ('write') - writes Reference and Taxon (with the new identifiers), then MoF, Association, Occurrence, applying rules 1-8. While writing MoF and Association it
     records every occurrenceID that an included record uses (used_oID), so that Occurrence can apply rule 6.
@@ -196,20 +198,21 @@ class AnalyzeMoF_API
         echo "\n";
 
         // --------------------- References (after pass 1, so only the rows that will be written count; Nov 27, 2026)
-        // (Nov 26, 2026) only the references the kept MoF and association rows use get a DOI (e.g. not those used only by media)
+        // (Nov 26, 2026) only the references used as referenceID by the kept MoF and association rows, and the kept occurrences (Nov 29, 2026) get a DOI (not those used only by media; taxon's referenceID is removed)
         $this->mof_refs = array();
         // reference.tab is trimmed: a reference is kept only if a row that is written uses it (referenceID or source), in any table:
-        // the kept MoF and association rows, the occurrences they keep (rule 6), every taxon, and every row of the other extensions (e.g. media, copied as-is)
-        $this->used_refs = array(); $this->ref_removed = 0; $this->ref_total = 0;
+        // the kept MoF and association rows, the occurrences they keep (rule 6), every taxon (only its source: its referenceID is removed, Nov 29, 2026), and every row of the other extensions (e.g. media, copied as-is)
+        $this->used_refs = array(); $this->ref_removed = 0; $this->ref_total = 0; $this->taxon_refID_removed = 0;
         $this->kept_oID = array(); $this->other_ext_refs = array();
         $this->kept_ref_ids = array(); // (Nov 28, 2026) identifiers of the reference.tab rows kept: only these get a new identifier (DOI_URL or prefix)
         $done_tbls = array('http://eol.org/schema/reference/reference' => 'reference', 'http://rs.tdwg.org/dwc/terms/measurementorfact' => 'mof',
                            'http://eol.org/schema/association' => 'association', 'http://rs.tdwg.org/dwc/terms/occurrence' => 'occurrence', 'http://rs.tdwg.org/dwc/terms/taxon' => 'taxon');
         foreach($done_tbls as $tbl => $class) if($class != 'reference' && ($meta = @$tables[$tbl][0])) self::process_table($meta, 'collect_used_refs', $class); // MoF and association first: they decide the occurrences
         foreach($tables as $tbl => $metas) if(!isset($done_tbls[$tbl]) && !in_array($tbl, $this->discarded_rowtypes) && ($meta = @$metas[0])) self::process_table($meta, 'collect_used_refs', 'other'); // (Nov 27) not the tables left out of the output, e.g. media
-        unset($this->kept_oID);
         $tbl = "http://rs.tdwg.org/dwc/terms/measurementorfact";    if($meta = @$tables[$tbl][0]) self::process_table($meta, 'collect_mof_refs', 'mof');
         $tbl = "http://eol.org/schema/association";                 if($meta = @$tables[$tbl][0]) self::process_table($meta, 'collect_mof_refs', 'association');
+        $tbl = "http://rs.tdwg.org/dwc/terms/occurrence";           if($meta = @$tables[$tbl][0]) self::process_table($meta, 'collect_mof_refs', 'occurrence'); // (Nov 29, 2026) the kept occurrences
+        unset($this->kept_oID);
         $tbl = "http://eol.org/schema/reference/reference";         if($meta = @$tables[$tbl][0]) self::lookup_reference_DOIs($meta);
 
         // --------------------- 2nd pass: write extensions, excluding every record linked to a deleted occurrence or deleted parent measurement
@@ -226,6 +229,7 @@ class AnalyzeMoF_API
         }
         $ref_written_ids = $this->ref_written; unset($this->ref_written, $this->ref_best);
         $tbl = "http://rs.tdwg.org/dwc/terms/taxon";                if($meta = @$tables[$tbl][0]) self::process_table($meta, 'write', 'taxon');
+        if($this->taxon_refID_removed) { $x = "taxon.tab: referenceID column removed (Nov 29, 2026); taxa that had one: " . number_format($this->taxon_refID_removed); echo "\n$x\n"; $this->debug['References: identifier replaced by DOI_URL'][$x] = ''; }
         $tbl = "http://rs.tdwg.org/dwc/terms/measurementorfact";    if($meta = @$tables[$tbl][0]) self::process_table($meta, 'write', 'mof');
         unset($this->occ_exists); // free memory; only needed for rule 8 on MoF
         $tbl = "http://eol.org/schema/association";                 if($meta = @$tables[$tbl][0]) self::process_table($meta, 'write', 'association');
@@ -271,7 +275,7 @@ class AnalyzeMoF_API
         $this->ref_texts = array();
         self::process_table($meta, 'collect_ref_text', 'reference');
         $estimate = $this->frs->count_references_to_search($this->ref_texts); unset($this->ref_texts);
-        $u = "References used by the MoF or associations: " . number_format(count($this->mof_refs)) . " (only these are searched; the others keep their identifier)";
+        $u = "References used as referenceID by the MoF, associations or occurrences: " . number_format(count($this->mof_refs)) . " (only these are searched; the others keep their identifier)";
         echo "\n$u\n"; $this->debug['References: identifier replaced by DOI_URL'][$u] = '';
         echo "\nReferences: looking up their DOIs with Full Reference Search.\n" . FullReferenceSearchAPI::estimate_text($estimate) . "\n";
         $this->debug['References: identifier replaced by DOI_URL'][FullReferenceSearchAPI::estimate_text($estimate)] = '';
@@ -296,7 +300,7 @@ class AnalyzeMoF_API
         if($id === '' || !isset($this->used_refs[$id])) { $this->ref_removed++; return; } // (Nov 26-27, 2026) not used (referenceID or source) by any row that is written: removed, before any CrossRef lookup
         $this->kept_ref_ids[$id] = ''; // (Nov 28, 2026) a reference.tab row that is kept
         $this->ref_done++;
-        if(!isset($this->mof_refs[$id])) $status = 'not searched (not used by the MoF or associations)'; // (Nov 26, 2026) only those get a DOI; e.g. one used only by media keeps its identifier
+        if(!isset($this->mof_refs[$id])) $status = 'not searched (not used as referenceID by the MoF, associations or occurrences)'; // (Nov 26, 2026; Nov 29: + occurrences; taxa not searched) only those get a DOI; e.g. one used only by media keeps its identifier
         elseif($this->frs_stopped) $status = 'not searched (CrossRef asked us to slow down)';
         else {
             $r = $this->frs->find_DOI($full, '', $id); // (Nov 27, 2026) with its identifier: a person's ID (ORCID, FishBase or WoRMS person page) is never searched
@@ -429,6 +433,10 @@ class AnalyzeMoF_API
             } 
             $rec = Functions::shorten_record($rec);
             $rec = array_map('trim', $rec);
+            if($class == 'taxon' && array_key_exists('referenceID', $rec)) { // (Nov 29, 2026) the taxon's referenceID column is removed, in every pass: taxa's references are not searched,
+                if($what == 'write' && $rec['referenceID'] !== '') $this->taxon_refID_removed++; // and a reference used only by taxa is now unused, so it is trimmed from reference.tab
+                unset($rec['referenceID']);
+            }
             // print_r($rec); exit;
             /* copied template
             $rec = self::not_recongized_fields($rec); //remove not recognized fields
@@ -499,7 +507,8 @@ class AnalyzeMoF_API
             }
             if($what == 'collect_mof_refs') {
                 if($class == 'mof' && !self::mof_kept($rec)) continue; if($class == 'association' && !self::assoc_kept($rec)) continue; // (Nov 27, 2026) kept rows only
-                foreach(self::split_reference_ids((string) @$rec['referenceID']) as $id) $this->mof_refs[$id] = ''; continue; } // the references the MoF and the associations use
+                if($class == 'occurrence' && !isset($this->kept_oID[(string) @$rec['occurrenceID']])) continue; // (Nov 29, 2026) rule 6 deletes it
+                foreach(self::split_reference_ids((string) @$rec['referenceID']) as $id) $this->mof_refs[$id] = ''; continue; } // the references the MoF, associations and occurrences use
             if($what == 'collect_ref_text') { if((string) @$rec['identifier'] !== '' && isset($this->mof_refs[(string) $rec['identifier']]) && FullReferenceSearchAPI::is_person_id((string) $rec['identifier']) === '') $this->ref_texts[] = (string) @$rec['full_reference']; continue; } // for the estimate: only those searched (a person's ID isn't, Nov 27, 2026)
             if($what == 'collect_ref') { self::lookup_reference_DOI($rec); continue; } // 0: references' DOIs
             //=========================================================================================================
@@ -544,7 +553,7 @@ class AnalyzeMoF_API
                     $rec['identifier'] = $new;
                     if($new !== $old && !isset($this->ref_map[$old])) $this->ref_prefixed++;
                 }
-                if(isset($rec['referenceID'])) $rec['referenceID'] = self::map_reference_ids($rec['referenceID']); // MoF, Association, Occurrence, Taxon
+                if(isset($rec['referenceID'])) $rec['referenceID'] = self::map_reference_ids($rec['referenceID']); // MoF, Association, Occurrence (Taxon's is removed, Nov 29, 2026)
                 if($class != "reference" && isset($rec['source'])) $rec['source'] = self::map_source($rec['source']); // (Nov 27, 2026) a source that is a reference identifier
                 if($class != "reference") self::add_used_refs($rec, $this->ref_uses_out); // (Nov 27, 2026) for the orphan check
 

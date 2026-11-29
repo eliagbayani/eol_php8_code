@@ -778,10 +778,9 @@ class DwCA_Utility
         )*/
 
         // /* ---------- new 8Oct2026 - new TB data model
-        if(in_array($this->resource_id, array('23067562_Biochemistry_and_Natu_Prod-with-hC', '22943466_Sexual_Syst_and_Char-with-hC', '23072529_Algae-with-hC'
-            , '23072941_Locomotion-with-hC', '23073097_Reef_Dwel-with-hC', '23073232_TRY_plan_trai-with-hC'
-            , '23073052_Sensory-with-hC', '23072612_Aquatic_Ecol-with-hC'))) {}         //only if higherClassification is blank then we will compute the hC.
-        elseif(in_array(@$this->params['todo_with_hC'], array('compute hC only if it is blank', 'overwrite hC with ancestry if available'))) {} //the existing higherClassification doesn't stop it; see generate_higherClassification_field()
+        // (Nov 30, 2026) the hardcoded list of resources (Biochemistry_and_Natu_Prod, Sexual_Syst_and_Char, Algae, Locomotion, Reef_Dwel, TRY_plan_trai, Sensory,
+        // Aquatic_Ecol, Botany_Lite) is replaced by the "todo_with_hC" parameter in their commands (Jenkins "03 Generate TB Files")
+        if(in_array(@$this->params['todo_with_hC'], array('compute hC only if it is blank', 'overwrite hC with ancestry if available'))) {} //the existing higherClassification doesn't stop it; see generate_higherClassification_field()
         else {
             if($resource_type == 'TB_dwca') {
                 if(isset($records[0]['hC'])) {      //has higherClassification

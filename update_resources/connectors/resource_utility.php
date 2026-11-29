@@ -437,7 +437,9 @@ elseif($task == 'metadata_recoding') {
     elseif($resource_id == '22777311_Brusca_and_Brus_trai_reco_and_taxo_meta_meta_recoded') { //task_67: lifeStage sex
         $dwca_file = DOC_ROOT . "/applications/content_server/resources/22777311_Brusca_and_Brus_trai_reco_and_taxo_meta.tar.gz";
     }
-
+    elseif($resource_id == '24478349_Arthropod_Trop_Ecol_meta_recoded') { //task_67: lifeStage | sex
+        $dwca_file = DOC_ROOT . "/applications/content_server/resources/24478349_Arthropod_Trop_Ecol.tar.gz";
+    }
     // ---------------- end of TraitBank datasets ----------------
 
     // /* Unrecognized_fields

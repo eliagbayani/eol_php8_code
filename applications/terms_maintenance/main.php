@@ -47,6 +47,16 @@ function run_task($api_class, $param)
     $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", $log))); // the library's few HTML line breaks
     return array($ret, $log);
 }
+function local_copy_note($ret)
+{   // our local Terms copy in TB_files/ (used by the pipelines) vs Zenodo's latest (Nov 29, 2026). This page compares Google Sheets with
+    // Zenodo; References Maintenance [Check all datasets against Zenodo] compares our local copy with Zenodo -- this line links the two.
+    $local = (string) ($ret['local_record'] ?? ''); $latest = (string) ($ret['zenodo_record'] ?? '');
+    if($latest === '') return '';
+    if($local === $latest) return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . ").</small></p>";
+    return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) is " . ($local === '' ? "missing" : "record " . h($local)) . "; Zenodo's latest is record " . h($latest) . ".</b>"
+         . " To download it, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
+         . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
+}
 function part($log, $from, $to = null)
 {   // the text of $log from the line starting with $from, up to (not including) the line starting with $to
     $i = strpos("\n$log", "\n$from"); if($i === false) return '';
@@ -84,6 +94,7 @@ if($action == 'check') {
                       . "<input type='password' name='password' placeholder='password' required autocomplete='off'> "
                       . "<input type='submit' value='Upload to Zenodo'></form>";
             }
+            $out .= local_copy_note($ret);
         }
     }
     $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
@@ -98,7 +109,7 @@ elseif($action == 'upload') {
         $out .= "<p>Uploaded file: the Google Sheets as checked, [" . h($source) . "]</p>";
         if(!$ret) $out .= "<p class='bad'><b>The upload could not run.</b> See the log below.</p>";
         elseif($ret['errors']) $out .= "<p class='bad'><b>QC failed: " . number_format($ret['errors']) . " error(s).</b> Nothing was uploaded. Please run the check again.</p>";
-        elseif($ret['uploaded']) $out .= "<p class='good'><b>Done: " . h($ret['uploaded']) . "</b> -- <a href='" . h($zenodo_url) . "' target='_blank'>see it on Zenodo</a></p>";
+        elseif($ret['uploaded']) $out .= "<p class='good'><b>Done: " . h($ret['uploaded']) . "</b> -- <a href='" . h($zenodo_url) . "' target='_blank'>see it on Zenodo</a></p>" . local_copy_note($ret);
         else $out .= "<p class='bad'><b>Nothing was uploaded.</b></p>";
         $out .= "<pre>" . h(part($log, "QC passed", "Result:") ?: part($log, "QC:", "Result:")) . "</pre>";
         $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
@@ -129,8 +140,20 @@ elseif($action == 'upload') {
     .dots span:nth-child(3) { animation-delay: 0.4s; }
     @keyframes hop { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-5px); opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .dots span { animation: none; opacity: 1; } }
+    /* a command with a [Copy] button, as on the References Maintenance page */
+    .cmd { margin: 4px 0; padding: 6px; background: #f4f4f4; border: 1px solid #ddd; font-size: 13px; word-break: break-all; text-align: left; }
+    .cmd button { margin-right: 6px; }
     details.reports > summary { cursor: pointer; } /* "Available error reports": hidden until its title is clicked; a click again hides it */
-</style></head>
+</style>
+<script>
+function copyCmd(btn) { // copies the command next to the button; the fallback works on http://localhost too
+    var text = btn.parentNode.querySelector('code').textContent;
+    var done = function() { btn.textContent = 'Copied!'; setTimeout(function(){ btn.textContent = 'Copy'; }, 1500); };
+    if(navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done); return; }
+    var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); done(); } catch(e) {} document.body.removeChild(t);
+}
+</script></head>
 <body>
 <table border="1" cellpadding="15" cellspacing="1" align="center" width="70%">
     <tr align="center"><td style="text-align:center"><b>Terms Maintenance</td></tr>

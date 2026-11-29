@@ -1106,7 +1106,7 @@ class ZenodoTraitBankAPI
                 $ret['up to date'][] = $label;
                 continue;
             }
-            $why = !$local ? "not downloaded yet" : ($local !== $d['record_id'] ? "local record $local, latest {$d['record_id']}" : "no files in input_files/");
+            $why = !$local ? "not downloaded yet" : ($local !== $d['record_id'] ? "local copy is record $local, Zenodo's latest is {$d['record_id']}" : "no files in input_files/");
             if ($dry_run) { echo "Outdated:   [$label] ($why)\n"; $ret['outdated'][] = $label; continue; }
 
             echo "\n--- Refreshing [$label] ($why) ---\n";
@@ -1204,8 +1204,28 @@ class ZenodoTraitBankAPI
     }
     function get_dataset_folder_name($concept_id, $title)
     {   // e.g. (23067562, "Biochemistry and Natural Products") -> "23067562_Bioc_and_Natu_Prod"
+        // The name comes from Zenodo's title, but a folder we already have is kept when the title changes (Nov 29, 2026):
+        // e.g. References (22776838) was renamed "Sources" on Zenodo on Nov 27, 2026 -> we keep using 22776838_References/.
+        // Otherwise the tools would look in a new, empty folder, and a download would put a second master there.
+        //   1. the title's folder exists -> it
+        //   2. else exactly one raw folder [concept_id]_* exists (not a processed *_TraitBank one) -> that one
+        //   3. else (nothing downloaded yet, or several old folders) -> the title's name
         $abbrev = $this->abbreviate_title((string) $title);
-        return $concept_id . ($abbrev !== '' ? "_$abbrev" : '');
+        $name   = $concept_id . ($abbrev !== '' ? "_$abbrev" : '');
+        $dir    = $this->zenodo_local_dir();
+        if (is_dir($dir . $name)) return $name;
+        $found = array();
+        foreach (glob($dir . $concept_id . '_*', GLOB_ONLYDIR) ?: array() as $path) {
+            $base = basename($path);
+            if (substr($base, -10) !== '_TraitBank') $found[] = $base;
+        }
+        if (count($found) !== 1) return $name;
+        static $told = array(); // say it once per run
+        if (!isset($told[$concept_id])) {
+            $told[$concept_id] = true;
+            echo "NOTE: Zenodo's title of [$concept_id] is now \"$title\": using our existing folder [{$found[0]}]\n";
+        }
+        return $found[0];
     }
     function get_generic_file_path($concept_id, $basename, $processedYN = false)
     {   // e.g. (23067562, 'traits') -> [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23067562_Bioc_and_Natu_Prod/input_files/traits.tsv

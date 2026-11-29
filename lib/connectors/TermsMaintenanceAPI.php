@@ -229,7 +229,10 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $errors   = array_values(array_filter($this->report, fn($x) => $x[0] == 'ERROR'));
         $warnings = array_values(array_filter($this->report, fn($x) => $x[0] == 'WARNING'));
         $ret = array('rows' => $n_rows, 'errors' => count($errors), 'warnings' => count($warnings), 'report' => null, 'uploaded' => false,
-                     'identical_to_zenodo' => $zenodo && $terms_tsv && $zenodo['checksum'] === "md5:" . md5_file($terms_tsv)); // our terms.tsv = Zenodo's latest file
+                     'identical_to_zenodo' => $zenodo && $terms_tsv && $zenodo['checksum'] === "md5:" . md5_file($terms_tsv), // our terms.tsv = Zenodo's latest file
+                     'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id()); // local: our copy in TB_files/
+        if($ret['zenodo_record'] !== '') echo "Our local copy (TB_files, used by the pipelines): " . ($ret['local_record'] === '' ? "none yet" : "record {$ret['local_record']}")
+                                           . ($ret['local_record'] === $ret['zenodo_record'] ? ", Zenodo's latest" : "; Zenodo's latest is record {$ret['zenodo_record']}: download it") . "\n";
         $by_check = array(); foreach($this->report as $x) @$by_check["$x[0]: $x[1]"]++;
         ksort($by_check);
         echo "\nQC:\n"; if(!$by_check) echo "    no problems found\n";
@@ -253,10 +256,33 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $up = $this->upload_new_version_to_zenodo($this->main_datasets['Terms_conceptID'], $terms_tsv, $options);
         $ret['uploaded'] = $up ? ($up['published'] ? "published record " . $up['record_id'] : "draft " . $up['draft_url']) : false;
         if($up && $up['published']) {
-            echo "\nTo refresh our local copy (TB_files) used by the pipelines:\n"
-               . "php generate_csv_new_model.php _ '{\"concept_id\": \"" . $this->main_datasets['Terms_conceptID'] . "\", \"redownload_zip_file_YN\": 1, \"task\": \"download_only\", \"what\": \"Main:Terms file\"}'\n";
+            $this->refresh_local_copy($terms_tsv, (string) $up['record_id']);
+            $ret['local_record'] = $this->local_record_id(); $ret['zenodo_record'] = (string) $up['record_id'];
         }
         return $ret;
+    }
+    function local_record_id()
+    {   // the Zenodo version (record ID) of our local Terms copy in TB_files/ (used by the pipelines), '' if none
+        $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id";
+        return is_file($file) ? trim(file_get_contents($file)) : '';
+    }
+    static function download_command()
+    {   // refreshes our local Terms copy (TB_files) from Zenodo's latest version (22776577 = Terms); static, so the page needs no object
+        return "php generate_csv_new_model.php _ '{\"concept_id\": \"22776577\", \"redownload_zip_file_YN\": 1, \"task\": \"download_only\", \"what\": \"Main:Terms file\"}'";
+    }
+    private function refresh_local_copy($terms_tsv, $record_id)
+    {   // after publishing (Nov 29, 2026): what we published IS Zenodo's latest version, so it becomes our local copy in TB_files/
+        // (TB_files/22776577_Terms/input_files/terms_1.0.tsv, the old one backed up first), and its record ID is recorded,
+        // as References Maintenance does. Before, only the download command was printed, and our copy fell behind (Nov 12, 2026).
+        $cmd   = self::download_command();
+        $local = $this->get_generic_file_path($this->main_datasets['Terms_conceptID'], 'terms');
+        if(!$local || $record_id === '') { echo "\nOur local copy (TB_files) was not updated" . ($local ? '' : " (not found)") . ". To refresh it:\n$cmd\n"; return false; }
+        $dest = dirname($local) . "/" . self::ZENODO_FILENAME;
+        if(is_file($dest) && !copy($dest, "$dest.bak_" . date("Y-m-d"))) { echo "\nERROR: Cannot back up [$dest]: our local copy was not updated. To refresh it:\n$cmd\n"; return false; }
+        if(!copy($terms_tsv, "$dest.tmp") || !rename("$dest.tmp", $dest)) { @unlink("$dest.tmp"); echo "\nERROR: Cannot write [$dest]. To refresh our local copy:\n$cmd\n"; return false; }
+        file_put_contents(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id", $record_id);
+        echo "\nOur local copy (TB_files, used by the pipelines) is now record $record_id: [$dest]" . (is_file("$dest.bak_" . date("Y-m-d")) ? " (the old one: [" . basename($dest) . ".bak_" . date("Y-m-d") . "])" : '') . "\n";
+        return true;
     }
 }
 ?>

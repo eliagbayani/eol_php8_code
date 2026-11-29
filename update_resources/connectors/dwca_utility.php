@@ -11,6 +11,12 @@ $ php dwca_utility.php _       '{"resource_id": "704", "task": "gen_hC_using_pID
 $ php dwca_utility.php _       '{"resource_id": "Brazilian_Flora_ancestry", "task": "gen_hC_using_ancestry"}'
 
 php dwca_utility.php _         '{"resource_id": "23067562_Bioc_and_Natu_Prod", "task": "gen_hC_using_ancestry", "resource_type": "TB_dwca"}'
+php dwca_utility.php _         '{"resource_id": "23073330_Botany_Lite", "task": "gen_hC_using_ancestry", "resource_type": "TB_dwca", "todo_with_hC": "overwrite hC with ancestry if available"}'
+
+"todo_with_hC" (optional; a TB_dwca whose taxon.tab already has higherClassification otherwise stops, with no -with-hC file):
+    "compute hC only if it is blank"            - computes hC only where higherClassification is blank; the others are kept.
+    "overwrite hC with ancestry if available"   - (Nov 30, 2026) the hC from the ancestry columns (kingdom ... genus) replaces the existing one;
+                                                  where they give none, the existing one is kept. e.g. 23073330_Botany_Lite: 'Archaeplastida' -> 'Euphorbiaceae|'
 
 These ff. workspaces work together:
 - generate_higherClassification_8.code-workspace

@@ -164,7 +164,7 @@ if(!$n_datasets && isset($dataset_acts[$action])) { // e.g. an old form posted a
     $action = '';
 }
 elseif(!$has_master && isset($master_acts[$action])) { // these need our local master
-    $out .= "<p class='bad'>[" . h($master_acts[$action]) . "] needs our local master (sources.tsv), and this server doesn't have it yet. Click [Download References from Zenodo] first. Nothing was done.</p>";
+    $out .= "<p class='bad'>[" . h($master_acts[$action]) . "] needs our local master (sources.tsv), and this server doesn't have it yet. Click [Download Sources from Zenodo] first. Nothing was done.</p>";
     $action = '';
 }
 if($action == 'download_refs') {
@@ -184,7 +184,7 @@ if($action == 'download_refs') {
             catch(\Throwable $e) { echo "\nERROR: " . $e->getMessage() . "\n"; }
             $log .= "\n" . trim(ob_get_clean());
             $has_master = true;
-            $out .= "<p class='good'><b>Downloaded:</b> our master is now Zenodo's latest References" . ($rec ? " (record " . h($rec) . ")" : '') . ", "
+            $out .= "<p class='good'><b>Downloaded:</b> our master is now Zenodo's latest Sources" . ($rec ? " (record " . h($rec) . ")" : '') . ", "
                   . number_format(max(0, count(file($master, FILE_SKIP_EMPTY_LINES)) - 1)) . " references. The reports below can now be used.</p>";
         }
         else $out .= "<p class='bad'><b>The download didn't work:</b> there's still no local sources.tsv. See the log.</p>";
@@ -237,7 +237,7 @@ elseif($action == 'datasets') {
     if(!$ret) $out .= "<p class='bad'><b>The check could not run.</b> See the log.</p>";
     else {
         $n_ok = count($ret['up to date'] ?? array()); $n_out = count($ret['outdated'] ?? array());
-        if(!$n_out) $out .= "<p class='good'><b>All " . number_format($n_ok) . " datasets are up to date:</b> our copies are Zenodo's latest versions (the TraitBank datasets, plus Terms and References).</p>";
+        if(!$n_out) $out .= "<p class='good'><b>All " . number_format($n_ok) . " datasets are up to date:</b> our copies are Zenodo's latest versions (the TraitBank datasets, plus Terms and Sources).</p>";
         else {
             $out .= "<p class='bad'><b>" . number_format($n_out) . " dataset(s) out of date or missing</b> (" . number_format($n_ok) . " up to date):</p><pre>";
             preg_match_all('/^Outdated:\s+\[(\d+) (.*)\] \((.*)\)$/m', $log, $m, PREG_SET_ORDER);
@@ -250,8 +250,8 @@ elseif($action == 'datasets') {
             $out .= "</pre>";
             if(count($m) > 1) $cmds[] = "php generate_csv_new_model.php _ '{\"task\": \"refresh_all_TraitBank_datasets\", \"include_Terms_YN\": 1, \"include_References_YN\": 1}'";
             $out .= command_boxes(implode("\n", $cmds))
-                  . (count($m) > 1 ? "<p><small>The last command downloads all the outdated ones in one go. Downloading References keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>"
-                                   : "<p><small>Downloading References keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>");
+                  . (count($m) > 1 ? "<p><small>The last command downloads all the outdated ones in one go. Downloading Sources keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>"
+                                   : "<p><small>Downloading Sources keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>");
         }
     }
     $out .= log_box($log);
@@ -430,7 +430,7 @@ function copyCmd(btn) {
     <tr><td style="text-align:center"><b>References Maintenance</b></td></tr>
 
     <tr><td>
-        <small>All TraitBank datasets share one master list of references, published on <a href="<?php echo h($zenodo_url) ?>" target="_blank">Zenodo</a> (References, concept <?php echo REF_CONCEPT_ID ?>).
+        <small>All TraitBank datasets share one master list of references, published on <a href="<?php echo h($zenodo_url) ?>" target="_blank">Zenodo</a> (Sources, concept <?php echo REF_CONCEPT_ID ?>).
         This page keeps it complete and in step with Zenodo. <br><br>
         Reports change nothing. Changes need the maintenance tools password.<br><br>
         <span style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap">
@@ -462,7 +462,7 @@ function copyCmd(btn) {
             <button type="submit" name="action" value="zenodo_changes">Check Zenodo for changes (preview)</button>
             <button type="submit" name="action" value="duplicates">List duplicate references</button>
             <?php else: ?>
-            <button type="submit" name="action" value="download_refs">Download References from Zenodo</button>
+            <button type="submit" name="action" value="download_refs">Download Sources from Zenodo</button>
             <?php endif; ?>
             <span class="wait"> This can take a few minutes. Working<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
@@ -471,7 +471,7 @@ function copyCmd(btn) {
         <?php else: ?>
         <small class="bad">This server doesn't have our master (sources.tsv) yet, so the reports that use it aren't shown: [Compare our master with Zenodo],
         <?php if($n_datasets) echo "[Find missing references], " ?>[Check Zenodo for changes] and [List duplicate references].
-        [Download References from Zenodo] gets Zenodo's latest version as our master; they appear after that.</small>
+        [Download Sources from Zenodo] gets Zenodo's latest version as our master; they appear after that.</small>
         <?php endif; ?>
         <?php if(!$n_datasets) echo "<br><small class='bad'>This server doesn't have the TraitBank datasets (in TB_files/), so the reports that read them aren't shown: "
             . "[Check all datasets against Zenodo], [Check all processed datasets] and [Find missing references]. Run them where the datasets are.</small>"; ?>

@@ -66,6 +66,9 @@ found by Full Reference Search (FullReferenceSearchAPI::find_DOI(), the same cod
     (not searched, not written). Nov 27, 2026: checked against the rows that are written: the kept MoF and association rows (rules 1-4, 8),
     the occurrences they keep (rule 6), every taxon (its source; Nov 29, 2026: no longer its referenceID), and every row of the other extensions (e.g. media). So no reference a written row uses
     is removed, and no orphan is left: the run log and debug report say "reference.tab: N rows written, orphans (used by no written row): 0".
+  - A reference whose identifier is already in the master sources.tsv is kept exactly as it is (Nov 30, 2026): not searched, not prefixed with
+    supplied_name, so it still matches the master. E.g. a new-model TB dataset (Jenkins "03 Generate TB Files"), whose references all come from the
+    master. A legacy DwCA's own identifiers (hashes) aren't in the master, so they are handled as below. See load_master_ids().
   - Only 'matched' and 'possible' DOIs are used; 'not found', 'skipped' and 'error' references keep their identifier.
   - Every referenceID (MoF, Association, Occurrence; several IDs joined by ';' too) is changed the same way, so no link breaks.
   - A ';' in a DOI (old SICI DOIs, e.g. 10.1656/1528-7092(2003)002[0159:ANSOEC]2.0.CO;2) is written as %3B, since ';' separates referenceIDs;
@@ -204,6 +207,7 @@ class AnalyzeMoF_API
         // the kept MoF and association rows, the occurrences they keep (rule 6), every taxon (only its source: its referenceID is removed, Nov 29, 2026), and every row of the other extensions (e.g. media, copied as-is)
         $this->used_refs = array(); $this->ref_removed = 0; $this->ref_total = 0; $this->taxon_refID_removed = 0;
         $this->kept_oID = array(); $this->other_ext_refs = array();
+        $this->master_ids = array(); $this->ref_in_master = 0; // (Nov 30, 2026) identifiers in the master sources.tsv: kept as they are (see load_master_ids())
         $this->kept_ref_ids = array(); // (Nov 28, 2026) identifiers of the reference.tab rows kept: only these get a new identifier (DOI_URL or prefix)
         $done_tbls = array('http://eol.org/schema/reference/reference' => 'reference', 'http://rs.tdwg.org/dwc/terms/measurementorfact' => 'mof',
                            'http://eol.org/schema/association' => 'association', 'http://rs.tdwg.org/dwc/terms/occurrence' => 'occurrence', 'http://rs.tdwg.org/dwc/terms/taxon' => 'taxon');
@@ -272,6 +276,7 @@ class AnalyzeMoF_API
         fwrite($this->ref_tsv, implode("\t", array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference')) . "\n");
         $this->ref_counts = array(); $this->frs_stopped = false; $this->ref_done = 0;
         // the estimate, before the first call to CrossRef: how many references are new (about 3 seconds each) and how many are cached
+        self::load_master_ids(); // (Nov 30, 2026) before the estimate: a reference already in the master isn't searched
         $this->ref_texts = array();
         self::process_table($meta, 'collect_ref_text', 'reference');
         $estimate = $this->frs->count_references_to_search($this->ref_texts); unset($this->ref_texts);
@@ -286,12 +291,27 @@ class AnalyzeMoF_API
         if($frs_report) $this->debug['References: identifier replaced by DOI_URL']["Full Reference Search report: " . basename($frs_report['file']) . " (+ _guide.txt) in Reference_maintenance/"] = '';
         $t = "reference.tab trimmed: " . number_format($this->ref_removed) . " of " . number_format($this->ref_total) . " rows removed (identifier not used as referenceID or source by any row that is written); " . number_format($this->ref_total - $this->ref_removed) . " kept";
         echo "\n$t\n"; $this->debug['References: identifier replaced by DOI_URL'][$t] = '';
+        $k = "references already in the master sources.tsv, kept as they are (not searched, not prefixed): " . number_format($this->ref_in_master); // (Nov 30, 2026)
+        echo "\n$k\n"; $this->debug['References: identifier replaced by DOI_URL'][$k] = '';
         $replaced = count($this->ref_map);
         echo "\nReferences: [" . number_format($this->ref_done) . "] looked at, identifier replaced by DOI_URL: [" . number_format($replaced) . "] ";
         foreach($this->ref_counts as $status => $n) { echo "[$status: $n] "; $this->debug['References: identifier replaced by DOI_URL']["$status: $n"] = ''; }
         $this->debug['References: identifier replaced by DOI_URL']["identifiers replaced (matched + possible): $replaced; every reference: " . basename($file)] = '';
         if($this->frs_stopped) echo "\nWARNING: CrossRef kept asking us to slow down (HTTP 429/503): the remaining references were not searched and keep their identifiers. Run again later.";
         echo "\nEvery reference with its result: [$file]\n";
+    }
+    private function load_master_ids()
+    {   // (Nov 30, 2026) the identifiers of the master sources.tsv (TB_files/22776838_*/input_files/; the folder name follows the Zenodo title).
+        // A reference whose identifier is already there (e.g. every reference of a new-model TB dataset: ConvertNewModel_2DwCA takes them from the
+        // master) is kept exactly as it is: not searched for a DOI and not prefixed with supplied_name, so it still matches the master.
+        // A legacy DwCA's own identifiers (e.g. hashes) aren't in the master, so they are handled as before. No master found: a WARNING, and all are handled as before.
+        $file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
+        if(!$file || !($fh = fopen($file, 'r'))) { $w = "WARNING: the master sources.tsv (TB_files/22776838_*/input_files/) not found: no reference is kept as a master identifier"; echo "\n$w\n"; $this->debug['References: identifier replaced by DOI_URL'][$w] = ''; return; }
+        $col = array_search('identifier', explode("\t", rtrim((string) fgets($fh), "\r\n"))); if($col === false) $col = 0;
+        while(($line = fgets($fh)) !== false) if(($id = trim((string) @explode("\t", rtrim($line, "\r\n"))[$col])) !== '') $this->master_ids[$id] = ''; // plain tab split: a '"' in a citation must not join lines
+        fclose($fh);
+        $m = "master sources.tsv: " . number_format(count($this->master_ids)) . " identifiers [" . basename(dirname(dirname($file))) . "]";
+        echo "\n$m\n"; $this->debug['References: identifier replaced by DOI_URL'][$m] = '';
     }
     private function lookup_reference_DOI($rec)
     {   // one reference: its DOI_URL in ref_map when Full Reference Search gives 'matched' or 'possible'
@@ -300,7 +320,8 @@ class AnalyzeMoF_API
         if($id === '' || !isset($this->used_refs[$id])) { $this->ref_removed++; return; } // (Nov 26-27, 2026) not used (referenceID or source) by any row that is written: removed, before any CrossRef lookup
         $this->kept_ref_ids[$id] = ''; // (Nov 28, 2026) a reference.tab row that is kept
         $this->ref_done++;
-        if(!isset($this->mof_refs[$id])) $status = 'not searched (not used as referenceID by the MoF, associations or occurrences)'; // (Nov 26, 2026; Nov 29: + occurrences; taxa not searched) only those get a DOI; e.g. one used only by media keeps its identifier
+        if(isset($this->master_ids[$id])) { $status = 'in the master sources.tsv: kept as it is (not searched, not prefixed)'; $this->ref_in_master++; } // (Nov 30, 2026)
+        elseif(!isset($this->mof_refs[$id])) $status = 'not searched (not used as referenceID by the MoF, associations or occurrences)'; // (Nov 26, 2026; Nov 29: + occurrences; taxa not searched) only those get a DOI; e.g. one used only by media keeps its identifier
         elseif($this->frs_stopped) $status = 'not searched (CrossRef asked us to slow down)';
         else {
             $r = $this->frs->find_DOI($full, '', $id); // (Nov 27, 2026) with its identifier: a person's ID (ORCID, FishBase or WoRMS person page) is never searched
@@ -337,7 +358,8 @@ class AnalyzeMoF_API
         if($value === '' || (!$this->ref_map && $this->supplied_name === '')) return $value;
         $ids = array();
         foreach(self::split_reference_ids($value) as $id) $ids[self::new_ref_id($id)] = '';
-        return implode(str_contains($value, ';') ? ';' : (str_contains($value, '|') ? '|' : ';'), array_keys($ids));
+        $v = self::protect_sici_dois($value); // (Nov 30, 2026) the ';' inside an old-style DOI is not a separator
+        return implode(str_contains($v, ';') ? ';' : (str_contains($v, '|') ? '|' : ';'), array_keys($ids));
     }
     private function new_ref_id($id)
     {   // (Nov 27, 2026) a reference's identifier in the output: its DOI_URL; else, with "supplied_name", the prefixed identifier
@@ -345,6 +367,7 @@ class AnalyzeMoF_API
         // (Nov 28, 2026) only an identifier of a reference.tab row that is kept (kept_ref_ids). used_refs also has every source value (e.g. a web
         // page), and a referenceID with no reference row; those are never renamed: 'AmphibiaW_http://amphibiaweb.org/...' was wrong.
         if(isset($this->ref_map[$id])) return $this->ref_map[$id];
+        if(isset($this->master_ids[$id])) return $id; // (Nov 30, 2026) a master identifier is never renamed (never in ref_map either: not searched)
         $p = $this->supplied_name . '_';
         if($this->supplied_name !== '' && isset($this->kept_ref_ids[$id]) && strpos($id, $p) !== 0) return $p . $id;
         return $id;
@@ -361,7 +384,14 @@ class AnalyzeMoF_API
     }
     private static function split_reference_ids($value)
     {   // "a1;b2", "a1|b2" or "a1; b2" -> array('a1', 'b2'): the identifiers in a referenceID value
-        return array_values(array_filter(array_map('trim', preg_split('/[;|]/', (string) $value)), fn($x) => $x !== ''));
+        // (Nov 30, 2026) the ';' of an old-style (SICI) DOI is not a separator, e.g. https://doi.org/10.1577/1548-8659(1967)96[407:MFMHME]2.0.CO;2
+        // stays whole (was split into '...2.0.CO' and '2', so its reference.tab row was trimmed as unused). Same rule as LegacyDwCAMaintenanceAPI::conv_reference_ids().
+        $parts = preg_split('/[;|]/', self::protect_sici_dois((string) $value));
+        return array_values(array_filter(array_map(fn($x) => trim(str_replace("\x01", ';', $x)), $parts), fn($x) => $x !== ''));
+    }
+    private static function protect_sici_dois($value)
+    {   // the ';' before the last part of an old-style DOI ("CO;2", "co;2-3") -> \x01, so it isn't taken as a separator
+        return preg_replace('/(co);(\d(?:-[0-9a-z])?)(?=\s*(?:;|\||$))/i', "$1\x01$2", (string) $value);
     }
     private function is_measurement_deleted($mID)
     {   // true if this measurement or any of its ancestors (via parentMeasurementID) is deleted
@@ -509,7 +539,7 @@ class AnalyzeMoF_API
                 if($class == 'mof' && !self::mof_kept($rec)) continue; if($class == 'association' && !self::assoc_kept($rec)) continue; // (Nov 27, 2026) kept rows only
                 if($class == 'occurrence' && !isset($this->kept_oID[(string) @$rec['occurrenceID']])) continue; // (Nov 29, 2026) rule 6 deletes it
                 foreach(self::split_reference_ids((string) @$rec['referenceID']) as $id) $this->mof_refs[$id] = ''; continue; } // the references the MoF, associations and occurrences use
-            if($what == 'collect_ref_text') { if((string) @$rec['identifier'] !== '' && isset($this->mof_refs[(string) $rec['identifier']]) && FullReferenceSearchAPI::is_person_id((string) $rec['identifier']) === '') $this->ref_texts[] = (string) @$rec['full_reference']; continue; } // for the estimate: only those searched (a person's ID isn't, Nov 27, 2026)
+            if($what == 'collect_ref_text') { if((string) @$rec['identifier'] !== '' && isset($this->mof_refs[(string) $rec['identifier']]) && !isset($this->master_ids[(string) $rec['identifier']]) && FullReferenceSearchAPI::is_person_id((string) $rec['identifier']) === '') $this->ref_texts[] = (string) @$rec['full_reference']; continue; } // for the estimate: only those searched (a person's ID isn't, Nov 27, 2026)
             if($what == 'collect_ref') { self::lookup_reference_DOI($rec); continue; } // 0: references' DOIs
             //=========================================================================================================
             if($what == 'collect_occ') { // 0: occurrenceIDs present in the occurrence table (rule 8)

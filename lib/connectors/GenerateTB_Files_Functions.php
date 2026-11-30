@@ -266,6 +266,10 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
                 // elseif($field == 'sex')         $save['sex']        = @$occur['sex'];
                 // elseif($field == 'bodyPart')    $save['bodyPart']   = @$occur['bodyPart'];
 
+                // (Nov 30, 2026) lifeStage, sex, bodyPart: from the MoF row (ConvertNewModel_2DwCA keeps them there, Oct 16), else from its occurrence:
+                // the jobs' metadata_recoding step (resource_utility.php) moves them to occurrence_specific.tab, so Traits.tsv had them all blank since early Nov.
+                elseif(in_array($field, array('lifeStage', 'sex', 'bodyPart'))) $save[$field] = ((string) @$m[$field] !== '') ? $m[$field] : (string) @$occur[$field];
+
                 else                            $save[$field] = @$m[$field];
             }
             // */

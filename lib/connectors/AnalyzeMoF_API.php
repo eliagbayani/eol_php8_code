@@ -107,6 +107,11 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   Blanked [extension].[field] (URI not in EOL values) - each blanked URI with its number of records (rule 7)
   MoF rows pointing to a missing occurrence (deleted) - rows and distinct occurrenceIDs (rule 8)
   References: identifier replaced by DOI_URL          - counts by Full Reference Search status, merged rows
+  Rows deleted (MoF and associations), by reason      - (Nov 30, 2026) each reason with its number of rows, and the total
+  (Nov 30, 2026) The Undefined/EOL value term sections give each term with the number of rows it deleted, e.g. "...Ash_content  (rows: 121)".
+Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_[date].tsv (only if any): table, measurementID or
+  associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
+  Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
 
 Passes:
   Pass 0 ('collect_occ') - reads the occurrenceIDs of the occurrence table (for rule 8).
@@ -169,6 +174,7 @@ class AnalyzeMoF_API
 
         // --------------------- 1st pass: find the records with undefined terms (see rules at the top of this file)
         $this->del_mID = array();       // measurementIDs to delete (their descendants are deleted too)
+        $this->problem_rows = array(); $this->deleted_fh = null; $this->deleted_file = ''; $this->deleted_counts = array(); // (Nov 30, 2026) deleted-rows report
         $this->flag_oID = array();      // occurrenceIDs that lost a record; deleted in 2nd pass only if no kept MoF or kept association uses them
         $this->used_oID = array();      // occurrenceIDs used by a kept MoF or kept association (filled in 2nd pass); all others are orphans
         $this->orphans = array('lost all its records' => 0, 'already orphaned in the source' => 0);
@@ -248,6 +254,16 @@ class AnalyzeMoF_API
         echo "\nOrphaned occurrences deleted - lost all their records: [".$this->orphans['lost all its records']."]";
         echo "\nOrphaned occurrences deleted - already orphaned in the source: [".$this->orphans['already orphaned in the source']."]\n";
         if($n = $this->orphans['already orphaned in the source']) $this->debug['Orphaned occurrences in the source (deleted)']["count: $n"] = '';
+        // (Nov 30, 2026) the terms that deleted rows, each with its number of rows (was the term only), and the deleted-rows file
+        foreach($this->problem_rows as $debug_key => $uris) { arsort($uris); foreach($uris as $uri => $rows) $this->debug[$debug_key]["$uri  (rows: " . number_format($rows) . ")"] = ''; }
+        if($this->deleted_fh) {
+            fclose($this->deleted_fh); $this->deleted_fh = null;
+            $n = array_sum($this->deleted_counts); arsort($this->deleted_counts);
+            echo "\nRows deleted: [" . number_format($n) . "], every one with its reason: [{$this->deleted_file}]";
+            $this->debug['Rows deleted (MoF and associations), by reason']["total: " . number_format($n) . "; every row: " . basename($this->deleted_file) . " in neo4j_analyzed/"] = '';
+            foreach($this->deleted_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows deleted (MoF and associations), by reason']["$why  (rows: " . number_format($rows) . ")"] = ''; }
+        }
+        else echo "\nRows deleted: [0]";
         foreach($this->blanked as $class_field => $uris) {
             $n = array_sum($uris);
             echo "\nBlanked [$class_field]: [$n] values, [".count($uris)."] distinct URIs";
@@ -431,6 +447,30 @@ class AnalyzeMoF_API
         if(self::is_measurement_deleted(@$rec['measurementID'])) return false;                      // its parent/ancestor was deleted
         return true;
     }
+    private function log_deleted_row($class, $rec)
+    {   // (Nov 30, 2026) a MoF or association row the write pass deletes -> neo4j_analyzed/[resource_id]_deleted_rows_[date].tsv, with its reason
+        // (the same tests as mof_kept() / assoc_kept()); counted by reason for the run log and the debug report
+        if($class == 'mof') {
+            $oID = @$rec['occurrenceID'];
+            if($oID && $this->occ_exists !== false && !isset($this->occ_exists[$oID])) $why = array('occurrence not in the occurrence table (rule 8)');
+            elseif($p = self::mof_problems($rec)) { $why = array(); foreach($p as $k => $uri) $why[] = "$k: $uri"; }
+            else $why = array('its parent or ancestor measurement was deleted');
+            $row = array('MoF', @$rec['measurementID'], $oID, @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID']);
+        }
+        else {
+            $why = array('Undefined aType: ' . @$rec['associationType']);
+            $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '');
+        }
+        $why = implode('; ', $why);
+        @$this->deleted_counts[$why]++;
+        if(!$this->deleted_fh) {
+            $this->deleted_file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_deleted_rows_" . date("Y-m-d") . ".tsv";
+            $this->deleted_fh = fopen($this->deleted_file, 'w');
+            fwrite($this->deleted_fh, implode("\t", array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'reason')) . "\n");
+        }
+        $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
+        fwrite($this->deleted_fh, implode("\t", array_map($clean, array_merge($row, array($why)))) . "\n");
+    }
     private function assoc_kept($rec)
     {   return !self::is_undefined_aType(@$rec['associationType']); } // rule 4
     private function add_used_refs($rec, &$set)
@@ -500,7 +540,7 @@ class AnalyzeMoF_API
                         continue;
                     }
                     if($problems = self::mof_problems($rec)) {
-                        foreach($problems as $debug_key => $uri) $this->debug[$debug_key][$uri] = '';
+                        foreach($problems as $debug_key => $uri) @$this->problem_rows[$debug_key][$uri]++; // (Nov 30, 2026) rows per term, reported with the term
                         // Rules 1-3: delete only this row (trait, context or child row) and its descendants.
                         // Other MoF rows of the occurrence are kept, even when this row was context (e.g. sex, lifestage) for them.
                         if($mID) $this->del_mID[$mID] = '';
@@ -518,7 +558,7 @@ class AnalyzeMoF_API
                     )*/
                     $aType = @$rec['associationType'];
                     if(self::is_undefined_aType(@$rec['associationType'])) {
-                        $this->debug['Undefined aType'][$rec['associationType']] = '';
+                        @$this->problem_rows['Undefined aType'][$rec['associationType']]++; // (Nov 30, 2026) rows per term
                         // flag its occurrences; they are deleted in the 2nd pass only if no kept MoF or kept association uses them
                         if($oID = @$rec['occurrenceID']) $this->flag_oID[$oID] = '';
                         if($tID = @$rec['targetOccurrenceID']) $this->flag_oID[$tID] = '';
@@ -553,13 +593,13 @@ class AnalyzeMoF_API
                     // Rule 8: skip rows pointing to an occurrence that is not in the occurrence table (re-checked here, so rows
                     // without measurementID are covered too).
                     // Skip the row that has an undefined term, and rows whose parent/ancestor measurement was deleted (rules 1-3); mof_kept().
-                    if(!self::mof_kept($rec)) continue;
+                    if(!self::mof_kept($rec)) { self::log_deleted_row('mof', $rec); continue; } // (Nov 30, 2026) every deleted row, with its reason
                     // MoF is kept: its occurrence must be kept too.
                     if($oID) $this->used_oID[$oID] = '';
                 }
                 if($class == "association") {
                     // Skip only the association that has the undefined associationType.
-                    if(!self::assoc_kept($rec)) continue;
+                    if(!self::assoc_kept($rec)) { self::log_deleted_row('association', $rec); continue; } // (Nov 30, 2026)
                     // Association is kept: its occurrences must be kept too.
                     if($oID) $this->used_oID[$oID] = '';
                     if($tID = @$rec['targetOccurrenceID']) $this->used_oID[$tID] = '';

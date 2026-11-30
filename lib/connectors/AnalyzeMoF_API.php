@@ -376,10 +376,10 @@ class AnalyzeMoF_API
     private function mof_problems($rec)
     {   // returns array(debug_key => uri) of the undefined terms in this MoF row; empty array if the row is fine
         $ret = array();
-        $mValue = @$rec['measurementValue'];
-        $mType = @$rec['measurementType'];
+        $mValue = (string) @$rec['measurementValue']; // (string): a column the MoF doesn't have is null (PHP 8.1+ deprecation in substr/strtolower)
+        $mType = (string) @$rec['measurementType'];
         if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue])) $ret['Undefined mValue'] = $mValue;
-        if(strtolower(@$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
+        if(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
             if(!isset($this->eol_term_measurements[$mType])) {
                 if(isset($this->eol_term_values[$mType])) $ret['mType is an EOL value term, not a measurement term'] = $mType; // misused, not undefined
                 else                                      $ret['Undefined mType'] = $mType;

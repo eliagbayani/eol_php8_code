@@ -218,6 +218,9 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
 
         // print_r($rec); //exit("\nstop x 1\n");
         $mof = new \eol_schema\MeasurementOrFact_specific();
+        // (Nov 30, 2026) in the new TraitBank model every Traits.tsv row is a trait: traits.tsv has no measurementOfTaxon column (none of the 22 datasets),
+        // but a DwCA needs it on trait rows, e.g. for analyze_MoF's trait-row check. A value the row already has is kept (set by the loop below).
+        if(!isset($rec['measurementOfTaxon'])) $mof->measurementOfTaxon = 'true';
         $fields = array_keys($rec); //print_r($fields); exit;
         foreach($fields as $field) $mof->$field = $rec[$field];
         if(!isset($mof->measurementID)) $mof->measurementID = Functions::generate_measurementID($mof, $this->resource_id);

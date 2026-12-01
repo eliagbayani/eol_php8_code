@@ -10,6 +10,10 @@ php match_taxa_2DH.php _ '{"resource_id": "WoRMS2EoL"                           
 php match_taxa_2DH.php _ '{"resource_id": "23067562_Bioc_and_Natu_Prod-with-hC_neo4j_1" ,"resource_type": "TB_dwca"}'
 php match_taxa_2DH.php _ '{"resource_id": "13318109_AmphibiaWeb-with-hC_neo4j_1", "AncestryIndexVer": "new", "resource_type": "legacy_dwca"}'
 
+The taxon table must have a canonicalName column (Dec 2, 2026). It isn't from the data provider: run_gnparser_dwca.php, the step before this one,
+adds it (e.g. 24478349_Arthropod_Trop_Ecol-with-hC -> 24478349_Arthropod_Trop_Ecol-with-hC_neo4j_1). Without it the run stops with an ERROR before
+the DH is loaded. A blank value in a row is normal (gnparser couldn't parse the name): that taxon is written unmatched, as "excluded: no canonicalName".
+
 Synonym matches (DH synonyms, incl. Step 5) are made only when the taxon's taxonRank is species|variety|subspecies|form|infraspecific name.
 A blank taxonRank gets no synonym match (24Nov2026).
 Orthographic variants (24Nov2026): a taxon of those ranks still unmatched is matched through gnparser's stemmed canonical to a DH name with the same stem

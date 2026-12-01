@@ -116,6 +116,13 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
     function start($info)
     {
         self::initialize();
+        // /* Read the DwCA in question (Dec 2, 2026: first, so a taxon table without canonicalName stops the run before the DH is loaded)
+        $tables = $info['harvester']->tables; // print_r($tables); exit;
+        $extensions = array_keys($tables); //print_r($extensions); exit;
+        $tbl = "http://rs.tdwg.org/dwc/terms/taxon";
+        $meta = $tables[$tbl][0];
+        self::require_canonicalName_column($meta);
+        // */
         // /* step 1: read info from DH
         require_library('connectors/DHConnLib_TB');
         $this->DH = new DHConnLib_TB(1);
@@ -194,13 +201,6 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
                     [s] => n
                 )
         ) */
-
-        // /* Read the DwCA in question:
-        $tables = $info['harvester']->tables; // print_r($tables); exit;
-        $extensions = array_keys($tables); //print_r($extensions); exit;
-        $tbl = "http://rs.tdwg.org/dwc/terms/taxon";
-        $meta = $tables[$tbl][0];
-        // */
 
         /* ---------- Initialize so ancestry look-up is possible - COPIED TEMPLATE
         require_library('connectors/DHConnLib'); 
@@ -303,7 +303,7 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
             $taxonRank = @$rec['taxonRank'];
             $taxonomicStatus = @$rec['taxonomicStatus'];
             $acceptedNameUsageID = @$rec['acceptedNameUsageID'];
-            $canonicalName = self::format_canonical($rec['canonicalName']);
+            $canonicalName = self::format_canonical(@$rec['canonicalName']); // the column is checked in start() (require_canonicalName_column); a row without a value is excluded below
             //========================================================================================================= 
             if($what == 'match_canonical') { @$this->debug['total taxa']++;
                 if(!self::valid_taxonomicStatus($taxonomicStatus)) {self::write_2archive($rec); @$this->debug['excluded: invalid taxa']++; continue;} 
@@ -1088,6 +1088,16 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
         if(stripos($hc, ";") !== false) return ";"; //string is found
         if($hc) return 'is_1_word';
         return false;
+    }
+    private function require_canonicalName_column($meta)
+    {   /* (Dec 2, 2026) canonicalName isn't from the data provider: run_gnparser_dwca.php, the step before this one, adds it to the taxon table.
+           Without the column no taxon can be matched, so the run stops here, before the DH (5.4 million rows) is loaded.
+           A blank value in a row is normal (gnparser couldn't parse the name): that taxon is counted as "excluded: no canonicalName". */
+        foreach($meta->fields as $field) if(self::get_field_from_uri((string) @$field['term']) == 'canonicalName') return;
+        echo "\nERROR: the taxon table [" . basename($meta->file_uri) . "] has no canonicalName column, so no taxon can be matched to the Dynamic Hierarchy.";
+        echo "\n       canonicalName is added by the step before this one: php run_gnparser_dwca.php _ '{\"resource_id\": \"...\", \"resource_type\": \"...\"}'";
+        echo "\n       Run it first, then match_taxa_2DH.php on its output (..._neo4j_1).\n";
+        exit(1);
     }
     private function format_canonical($canonicalName)
     {

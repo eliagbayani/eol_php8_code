@@ -107,6 +107,7 @@ update_resources/connectors/CDC2.php
 update_resources/connectors/files/*
 !update_resources/connectors/files/Avibase
 !update_resources/connectors/files/wikipedia
+!update_resources/connectors/files/legacy_dwca_source_citations.tsv
 
 update_resources/connectors/files/Avibase/cache/*.xml
 !update_resources/connectors/files/IUCN

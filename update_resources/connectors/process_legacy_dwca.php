@@ -21,13 +21,13 @@ php process_legacy_dwca.php _ '{"task": "download_file_from_zenodo", "concept_id
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "concept_id": "13318109", "supplied_name": "AmphibiaWeb"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
-php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz",
-    "source_citation": "AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY."}'
-    - (Dec 1, 2026) optional "source_citation": every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once,
-      as identifier, with this citation. "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), "MM/YYYY" the month/year (e.g. 12/2026),
-      any other "YYYY" the year (e.g. 2026). FishBase: "Froese, R. and D. Pauly. Editors. YYYY. FishBase. World Wide Web electronic publication. www.fishbase.org, (MM/YYYY)". A source value
-      that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1 (in the master or new).
-      Without it, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
+    - (Dec 1, 2026) the citation for the MoF's source values: update_resources/connectors/files/legacy_dwca_source_citations.tsv (in git), columns
+      name, source_citation; one row per dataset, name = the convert's [name] (the output folder's [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase.
+      With a row, every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once, as identifier, with that citation.
+      In the citation, "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), "MM/YYYY" the month/year (e.g. 12/2026), any other "YYYY" the year.
+      A source value that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1.
+      Without a row, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
+      It isn't a command-line parameter: "source_citation" on the command line is an ERROR.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
       as identifier + citation, in TB_files_from_DwCA/[concept_id]_new_to_be_added_to_master.tsv, or without "concept_id", the word before the
       first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv. Written every run (header only if none is new).

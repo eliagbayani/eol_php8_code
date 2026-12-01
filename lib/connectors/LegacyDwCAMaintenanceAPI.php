@@ -152,9 +152,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_ref_used = array(); // referenceIDs used in Traits.tsv (Nov 29, 2026: not Taxon.tsv, which has no referenceID any more)
         $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of Traits.tsv and Taxon.tsv
         $this->conv_summary  = array(); // (Nov 28, 2026) Sources.tsv rows: identifier => array(type, in the master?) for the summary tables
-        $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with "source_citation", each is a Sources.tsv row
-        $this->conv_source_citation = ''; // (Dec 1, 2026) "source_citation", its date filled in (see conv_source_citation())
-        if(array_key_exists('source_citation', $this->param)) $this->conv_source_citation = self::conv_source_citation((string) $this->param['source_citation']);
+        $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with a citation, each is a Sources.tsv row
+        // (Dec 1, 2026) the citation for the MoF's source values: this dataset's row ([name]) in the git-tracked SOURCE_CITATIONS_FILE, its date filled in.
+        // Not on the command line any more, so it lives in one place only.
+        if(array_key_exists('source_citation', $this->param)) exit("\nERROR: \"source_citation\" isn't a parameter any more: it moved to " . self::SOURCE_CITATIONS_FILE . " (row [$name]). Remove it from the command.\n");
+        $this->conv_source_citation = self::conv_lookup_source_citation($name);
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
         echo "\nConverting [$dwca]\n      -> [{$this->conv_out_dir}input_files/]\n";
 
@@ -691,7 +693,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         $people = 0;
         foreach(array_keys($written) as $id) $this->conv_summary[$id] = array(isset($this->conv_ref_used[$id]) ? 'referenceID' : 'source', false); // (Nov 28, 2026)
-        // (Dec 1, 2026) the MoF's source values, with "source_citation" as their citation: once each; one that is already a reference keeps its
+        // (Dec 1, 2026) the MoF's source values, with the dataset's citation (SOURCE_CITATIONS_FILE): once each; one that is already a reference keeps its
         // reference citation, and one that is a kept contributor keeps its name
         $src_rows = 0; $src_as_ref = 0;
         foreach(array_keys($this->conv_mof_src) as $id) {
@@ -703,8 +705,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         fclose($f);
         $src_lines = array("MoF source values: " . number_format(count($this->conv_mof_src)) . " distinct; already a reference (its citation kept): " . number_format($src_as_ref)
                          . "; in Sources.tsv with the supplied citation: " . number_format($src_rows));
-        if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (\"source_citation\"): " . $this->conv_source_citation;
-        elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: no \"source_citation\" given (it adds them, with that citation)";
+        if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (" . self::SOURCE_CITATIONS_FILE . ", row [{$this->conv_name}]): " . $this->conv_source_citation;
+        elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: " . self::SOURCE_CITATIONS_FILE . " has no row [{$this->conv_name}] (add one, with the dataset's citation, to add them)";
         foreach($src_lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         $missing = array_diff_key($this->conv_ref_used, $written);
         foreach(array_keys($missing) as $id) $this->conv_debug["Sources.tsv: referenceID used in Traits.tsv but not in the reference table"][$id] = '';
@@ -751,11 +753,33 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\n$l\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }
+    const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv'; // (Dec 1, 2026) in git; columns: name, source_citation
+    private function conv_lookup_source_citation($name)
+    {   // (Dec 1, 2026) this dataset's citation for its MoF source values: the row whose "name" is the convert's [name] (the output folder's
+        // [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase. No row: '' (the source values aren't in Sources.tsv; the report says so).
+        // A malformed file stops the run here, before the output folder is touched.
+        $this->conv_name = $name;
+        $file = dirname(__FILE__) . "/../../" . self::SOURCE_CITATIONS_FILE;
+        $lines = @file($file, FILE_IGNORE_NEW_LINES);
+        if($lines === false) exit("\nERROR: Cannot read [" . self::SOURCE_CITATIONS_FILE . "] (the citations for the MoF's source values).\n");
+        $found = array();
+        foreach($lines as $i => $line) {
+            $line = rtrim($line, "\r");
+            if($i == 0 || trim($line) === '') continue; // header, blank line
+            $tmp = explode("\t", $line);
+            if(count($tmp) != 2) exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": needs exactly 2 tab-separated columns (name, source_citation): [$line]\n");
+            $key = trim($tmp[0]);
+            if(isset($found[$key])) exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": name [$key] is already on line " . $found[$key] . ".\n");
+            if(trim($tmp[1]) === '') exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": blank source_citation for [$key].\n");
+            $found[$key] = $i + 1;
+            if($key === $name) $text = $tmp[1];
+        }
+        return isset($text) ? self::conv_source_citation($text) : '';
+    }
     private function conv_source_citation($text)
-    {   // (Dec 1, 2026) "source_citation" with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; "MM/YYYY" -> month/year, e.g. 12/2026
+    {   // (Dec 1, 2026) a citation from SOURCE_CITATIONS_FILE with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; "MM/YYYY" -> month/year, e.g. 12/2026
         // (FishBase); any other "YYYY" -> the year, e.g. 2026. strtr() replaces the longest placeholder first, and never inside what it put in.
         $text = trim(preg_replace('/\s+/', ' ', $text)); // one line: no tabs or line breaks inside a field
-        if($text === '') exit("\nERROR: \"source_citation\" is blank. Give the citation for the MoF's source values, e.g. \"source_citation\": \"AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY.\"\n");
         return strtr($text, array('DD MMM YYYY' => date('j M Y'), 'MM/YYYY' => date('m/Y'), 'YYYY' => date('Y')));
     }
     const ARCHIVE_TYPES = array('.tar.gz', '.tgz', '.zip'); // supported Zenodo file types; ".tar.gz" and ".zip" as "file_type"

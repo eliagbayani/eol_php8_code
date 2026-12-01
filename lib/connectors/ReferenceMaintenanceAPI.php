@@ -296,24 +296,36 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $orig = self::count_data_rows($references_tsv);
         $rows = array(); $added = array(); $seen = array(); $ignored = array(); $repeated = array(); $blank = 0;
         $replace = array(); $same = array(); $several = array(); // $replace: master line index => array(identifier, old citation, new citation)
+        $results = array(); // (Dec 1, 2026) one row per row of the file, for the Data Manager: array(identifier, citation, result, note), see write_dm_result_report()
+        $master_citation = fn($i) => trim((string) @explode("\t", rtrim($master[$i], "\r"), 2)[1]);
         foreach($lines as $line_no => $line) {
             if($line_no == 0 || trim($line) == '') continue; // header
             $c = array_map('trim', explode("\t", $line) + array('', '', ''));
             [$identifier, $full_reference] = array($c[0], $c[$ref_col]);
-            if($identifier == '' || $full_reference == '') { $blank++; continue; }
-            if(isset($seen[$identifier]))    { $repeated[] = $identifier; continue; }
+            if($identifier == '' || $full_reference == '') { $blank++; $results[] = array($identifier, $full_reference, 'skipped', ($identifier == '' ? 'blank identifier' : 'blank citation') . " (row " . ($line_no + 1) . " of the file)"); continue; }
+            if(isset($seen[$identifier]))    { $repeated[] = $identifier; $results[] = array($identifier, $full_reference, 'ignored', "listed again in this file (row " . ($line_no + 1) . "); only its first row was used"); continue; }
             $seen[$identifier] = '';
             if(isset($existing[$identifier])) {
-                if(!$replace_existing) { $ignored[] = $identifier; continue; }
-                if(count($existing[$identifier]) > 1) { $several[] = $identifier; continue; }
+                if(count($existing[$identifier]) > 1) {
+                    if($replace_existing) $several[] = $identifier; else $ignored[] = $identifier;
+                    $results[] = array($identifier, $full_reference, 'not changed', "already in the master, on " . count($existing[$identifier]) . " rows");
+                    continue;
+                }
                 $i = $existing[$identifier][0];
-                $old = trim((string) @explode("\t", rtrim($master[$i], "\r"), 2)[1]);
-                if($old === $full_reference) $same[] = $identifier;
-                else $replace[$i] = array($identifier, $old, $full_reference);
+                $old = $master_citation($i);
+                if(!$replace_existing) {
+                    $ignored[] = $identifier;
+                    $results[] = $old === $full_reference ? array($identifier, $full_reference, 'already in the master', 'same citation')
+                                                          : array($identifier, $full_reference, 'not changed', "already in the master with another citation (kept): $old");
+                    continue;
+                }
+                if($old === $full_reference) { $same[] = $identifier; $results[] = array($identifier, $full_reference, 'already in the master', 'same citation'); }
+                else { $replace[$i] = array($identifier, $old, $full_reference); $results[] = array($identifier, $full_reference, 'replaced', "the master's citation was: $old"); }
                 continue;
             }
             $added[$identifier] = '';
             $rows[] = "$identifier\t$full_reference";
+            $results[] = array($identifier, $full_reference, 'added', '');
         }
         echo "\n" . ($dry_run ? "DRY RUN, nothing is changed.\nWould be added" : "To be added") . " to master: " . count($rows) . "\n";
         if($replace_existing) {
@@ -355,6 +367,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         }
         if(!$rows && !$replace) {
             echo "\nNo new references to add" . ($replace_existing ? " or replace" : '') . ". Nothing was changed or uploaded.\n";
+            self::write_dm_result_report($results);
             return array('added' => 0, 'replaced' => 0, 'ignored' => count($ignored) + count($repeated), 'uploaded' => false, 'deleted' => 0);
         }
 
@@ -384,6 +397,8 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             $this->copy_to_github_folder($references_tsv);
         }
 
+        self::write_dm_result_report($results); // before the upload, so it's there even if the upload stops
+
         // Step 3
         $uploaded = self::upload_references_master();
         if($skip_unmappable) return array('added' => count($rows), 'replaced' => count($replace), 'ignored' => count($ignored) + count($repeated), 'uploaded' => $uploaded, 'deleted' => 0);
@@ -405,6 +420,25 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         self::print_row_stats($orig1, count($deleted), self::count_data_rows($tsv), 'deleted');
         if($not_listed) echo "Added, but not on our unmappable list: " . count($not_listed) . "\n    " . implode("\n    ", array_map(fn($k) => $added_noslash[$k], $not_listed)) . "\n";
         return array('added' => count($rows), 'replaced' => count($replace), 'ignored' => count($ignored) + count($repeated), 'uploaded' => $uploaded, 'deleted' => count($deleted));
+    }
+    private function write_dm_result_report($results)
+    {   /* (Dec 1, 2026) the result of a Data Manager's file, to give back to her: one row per row of her file, in her order.
+           CONTENT_RESOURCE_LOCAL_PATH/sources_22776838_dm_result_<date>.tsv, columns: identifier, citation (as in her file), result, note
+             added                  new to the master
+             replaced               its citation in the master is now hers (replace_existing_YN); note: the old citation
+             already in the master  same citation: nothing to do
+             not changed            in the master with another citation (kept; note: the master's), or on several master rows
+             ignored                listed again in her file
+             skipped                blank identifier or citation
+           The References Maintenance page offers it as "[Download] for the Data Manager". */
+        $clean = fn($v) => str_replace(array("\t", "\r", "\n"), ' ', (string) $v);
+        $lines = array("identifier\tcitation\tresult\tnote");
+        foreach($results as $r) $lines[] = implode("\t", array_map($clean, $r));
+        $file = CONTENT_RESOURCE_LOCAL_PATH . "sources_" . $this->main_datasets['References_conceptID'] . "_dm_result_" . date("Ymd_His") . ".tsv";
+        if(file_put_contents($file, implode("\n", $lines) . "\n") === false) { echo "\nERROR: Cannot write [$file]\n"; return false; }
+        $n = array_count_values(array_column($results, 2)); ksort($n);
+        echo "\nResult for the Data Manager (" . number_format(count($results)) . " rows: " . implode(', ', array_map(fn($k, $v) => "$k " . number_format($v), array_keys($n), $n)) . "): [$file]\n";
+        return $file;
     }
     private function refresh_unmappable_identifiers_usingItself()
     {

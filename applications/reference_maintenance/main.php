@@ -37,6 +37,7 @@ $download_re  = array( // the only files [Download] serves, all in the resources
     '/^(sources|references)_duplicate_identifiers_\d{8}\.tsv$/',
     '/^unmappable_identifiers_sync_\d{8}_\d{6}\.tsv$/',
     '/^(sources|references)_22776838_(replaced_citations|removed_duplicates|zenodo_sync)_[\d_-]+\.tsv$/',
+    '/^sources_22776838_dm_result_\d{8}_\d{6}\.tsv$/', // (Dec 1, 2026) the result of a Data Manager's file, to give back to her
     '/^unmappable_identifiers\.tsv$/',
 );
 $dm_kinds = array( // Data Manager file kinds: task, accepted headers, options (param => label)
@@ -378,6 +379,11 @@ elseif($action == 'dm_apply') {
         [$ret, $log] = run_task($param);
         $out .= "<p>File: [" . h($saved) . "]</p>";
         $out .= $ret ? "<p class='good'><b>Done:</b> " . h(json_encode($ret)) . "</p>" : "<p class='bad'><b>Nothing was applied.</b> See the log.</p>";
+        // (Dec 1, 2026) the result of her file, row by row, to send back to the Data Manager
+        if(preg_match('/Result for the Data Manager \(([^)]*)\): \[[^\]]*\/(sources_22776838_dm_result_\d{8}_\d{6}\.tsv)\]/', $log, $m) && is_file($res_dir . $m[2]))
+            $out .= "<p><b>Result for the Data Manager</b>: one row per row of her file, with what happened to it (" . h($m[1]) . "). "
+                  . "<a class='button' href='main.php?download=" . rawurlencode($m[2]) . "'>Download</a> for the Data Manager<br>"
+                  . "<small>" . h($m[2]) . ". Columns: identifier, citation (as in her file), result, note.</small></p>";
         $out .= files_in_log($log) . log_box($log, true);
     }
 }

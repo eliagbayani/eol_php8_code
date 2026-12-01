@@ -75,6 +75,9 @@ php do_reference_mtce.php _ '{"task": "update_master_references_with_datamanager
     - "file" (required): the Data Manager's copy of unmappable_identifiers.tsv (identifier, status, citation) with the citations typed in. The old column name full_reference is also accepted.
       A 2-column file (identifier, citation) is also accepted, e.g. from_Jen/references_add_template.tsv (use it with "skip_unmappable_update_YN": 1).
     - Step 1: rows with a citation are added to our master sources.tsv (backup made first); identifiers already in the master are ignored (listed).
+      (Dec 1, 2026) Then the result of her file is saved, to give back to the Data Manager: sources_22776838_dm_result_<date>.tsv, one row per
+      row of her file (identifier, citation, result, note), result = added / replaced / already in the master / not changed / ignored / skipped.
+      The page offers it as "[Download] for the Data Manager". Not made in a dry run.
     - Step 2: the master is copied to the GitHub folder. 
     - Step 3: the master is uploaded to Zenodo (same as upload_file_toZenodo, with its safety checks).
       Optional "no_upload_YN": 1 -> step 3 is not done (no Zenodo upload), e.g. when another change follows and one upload should carry both.

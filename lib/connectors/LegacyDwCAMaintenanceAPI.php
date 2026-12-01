@@ -195,6 +195,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         Functions::start_print_debug($this->conv_debug, $name . "_convert", $out_root);
         self::conv_sources_summary("$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt"); // (Nov 28, 2026) the 3 tables, on screen and at the end of the report
+        // (Dec 1, 2026) Table 1's "new, to be added to master" rows as their own file, next to the report: [concept_id]_new_to_be_added_to_master.tsv,
+        // or without "concept_id", the word before the first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv
+        $prefix = $concept_id !== '' ? $concept_id : strtok($source, '_');
+        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "$out_root/{$prefix}_new_to_be_added_to_master.tsv",
+                                       "$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt");
         echo "\nReport: [$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt]\nDone: [{$this->conv_out_dir}input_files/]\n";
         return array('Taxon' => $this->conv_out_dir . "input_files/Taxon.tsv", 'Traits' => $this->conv_out_dir . "input_files/Traits.tsv",
                      'Sources' => $this->conv_out_dir . "input_files/Sources.tsv");
@@ -727,6 +732,24 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         echo "\n";
         if(!$meta && $this->conv_ref_used) echo "\nWARNING: the DwCA has no reference table: Sources.tsv has no references.\n";
+    }
+    private function conv_write_new_to_master($sources_file, $out_file, $report_file)
+    {   // (Dec 1, 2026) the Sources.tsv rows not in the master sources.tsv (the same test as Table 1's "new, to be added to master"), in Sources.tsv's
+        // order, as identifier + citation (ready for References Maintenance's "Citations to add"). Written every run, header only when none is new.
+        $in = Functions::file_open($sources_file, "r");
+        $out = Functions::file_open($out_file, "w");
+        fwrite($out, "identifier\tcitation\n");
+        $n = 0; $first = true;
+        while(($line = fgets($in)) !== false) {
+            if($first) { $first = false; continue; } // header
+            $id = (string) explode("\t", rtrim($line, "\r\n"))[0];
+            if($id === '' || !isset($this->conv_summary[$id]) || $this->conv_summary[$id][1]) continue; // in the master
+            fwrite($out, rtrim($line, "\r\n") . "\n"); $n++;
+        }
+        fclose($in); fclose($out);
+        $l = "New, to be added to the master: " . number_format($n) . " rows -> [$out_file]" . (empty($this->conv_master_found) ? " (the master sources.tsv was not found: all rows counted as new)" : '');
+        echo "\n$l\n";
+        if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }
     private function conv_source_citation($text)
     {   // (Dec 1, 2026) "source_citation" with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; then "YYYY" -> the year, e.g. 2026

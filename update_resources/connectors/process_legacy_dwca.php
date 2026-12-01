@@ -27,6 +27,9 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "sour
       as identifier, with this citation. "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), then "YYYY" the year (e.g. 2026). A source value
       that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1 (in the master or new).
       Without it, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
+    - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
+      as identifier + citation, in TB_files_from_DwCA/[concept_id]_new_to_be_added_to_master.tsv, or without "concept_id", the word before the
+      first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv. Written every run (header only if none is new).
     - The first two are the same: "source" is the input file's name in CONTENT_RESOURCE_LOCAL_PATH (no folder); the output folder and the report
       are named from it. If "source" and "concept_id"/"supplied_name" are both given, they must name the same file.
     - (Nov 28, 2026) "source" alone is enough, and can be any legacy DwCA [name].tar.gz (letters, digits, _ and -): "concept_id" and

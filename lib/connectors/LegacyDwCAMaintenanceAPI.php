@@ -752,10 +752,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }
     private function conv_source_citation($text)
-    {   // (Dec 1, 2026) "source_citation" with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; then "YYYY" -> the year, e.g. 2026
+    {   // (Dec 1, 2026) "source_citation" with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; "MM/YYYY" -> month/year, e.g. 12/2026
+        // (FishBase); any other "YYYY" -> the year, e.g. 2026. strtr() replaces the longest placeholder first, and never inside what it put in.
         $text = trim(preg_replace('/\s+/', ' ', $text)); // one line: no tabs or line breaks inside a field
         if($text === '') exit("\nERROR: \"source_citation\" is blank. Give the citation for the MoF's source values, e.g. \"source_citation\": \"AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY.\"\n");
-        return str_replace('YYYY', date('Y'), str_replace('DD MMM YYYY', date('j M Y'), $text));
+        return strtr($text, array('DD MMM YYYY' => date('j M Y'), 'MM/YYYY' => date('m/Y'), 'YYYY' => date('Y')));
     }
     const ARCHIVE_TYPES = array('.tar.gz', '.tgz', '.zip'); // supported Zenodo file types; ".tar.gz" and ".zip" as "file_type"
     private function archive_type($file)

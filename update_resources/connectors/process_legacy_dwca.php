@@ -24,7 +24,8 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "sour
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz",
     "source_citation": "AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY."}'
     - (Dec 1, 2026) optional "source_citation": every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once,
-      as identifier, with this citation. "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), then "YYYY" the year (e.g. 2026). A source value
+      as identifier, with this citation. "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), "MM/YYYY" the month/year (e.g. 12/2026),
+      any other "YYYY" the year (e.g. 2026). FishBase: "Froese, R. and D. Pauly. Editors. YYYY. FishBase. World Wide Web electronic publication. www.fishbase.org, (MM/YYYY)". A source value
       that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1 (in the master or new).
       Without it, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),

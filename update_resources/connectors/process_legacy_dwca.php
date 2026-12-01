@@ -21,6 +21,12 @@ php process_legacy_dwca.php _ '{"task": "download_file_from_zenodo", "concept_id
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "concept_id": "13318109", "supplied_name": "AmphibiaWeb"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
+php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz",
+    "source_citation": "AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY."}'
+    - (Dec 1, 2026) optional "source_citation": every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once,
+      as identifier, with this citation. "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), then "YYYY" the year (e.g. 2026). A source value
+      that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1 (in the master or new).
+      Without it, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
     - The first two are the same: "source" is the input file's name in CONTENT_RESOURCE_LOCAL_PATH (no folder); the output folder and the report
       are named from it. If "source" and "concept_id"/"supplied_name" are both given, they must name the same file.
     - (Nov 28, 2026) "source" alone is enough, and can be any legacy DwCA [name].tar.gz (letters, digits, _ and -): "concept_id" and

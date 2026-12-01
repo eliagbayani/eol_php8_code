@@ -152,6 +152,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_ref_used = array(); // referenceIDs used in Traits.tsv (Nov 29, 2026: not Taxon.tsv, which has no referenceID any more)
         $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of Traits.tsv and Taxon.tsv
         $this->conv_summary  = array(); // (Nov 28, 2026) Sources.tsv rows: identifier => array(type, in the master?) for the summary tables
+        $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with "source_citation", each is a Sources.tsv row
+        $this->conv_source_citation = ''; // (Dec 1, 2026) "source_citation", its date filled in (see conv_source_citation())
+        if(array_key_exists('source_citation', $this->param)) $this->conv_source_citation = self::conv_source_citation((string) $this->param['source_citation']);
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
         echo "\nConverting [$dwca]\n      -> [{$this->conv_out_dir}input_files/]\n";
 
@@ -493,6 +496,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 foreach(explode('|', $rec['referenceID']) as $id) if($id !== '') $this->conv_ref_used[$id] = '';
             }
             self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into Sources.tsv
+            foreach(explode('|', (string) @$rec['source']) as $s) if(($s = trim($s)) !== '') $this->conv_mof_src[$s] = ''; // (Dec 1, 2026) "|" only: a ";" may be part of a URL
             if($has_contributor && (string) @$rec['contributor'] !== '') { // after the referenceIDs: a contributor ID kept is added to them
                 $kept = self::conv_sort_contributors($rec['contributor']);
                 if($kept) $rec['referenceID'] = self::conv_merge_values((string) @$rec['referenceID'], $kept);
@@ -682,8 +686,21 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         $people = 0;
         foreach(array_keys($written) as $id) $this->conv_summary[$id] = array(isset($this->conv_ref_used[$id]) ? 'referenceID' : 'source', false); // (Nov 28, 2026)
+        // (Dec 1, 2026) the MoF's source values, with "source_citation" as their citation: once each; one that is already a reference keeps its
+        // reference citation, and one that is a kept contributor keeps its name
+        $src_rows = 0; $src_as_ref = 0;
+        foreach(array_keys($this->conv_mof_src) as $id) {
+            if(isset($written[$id])) { $src_as_ref++; continue; }
+            if($this->conv_source_citation === '' || isset($names[$id])) continue;
+            fwrite($f, "$id\t{$this->conv_source_citation}\n"); $src_rows++; $this->conv_summary[$id] = array('source', false);
+        }
         foreach($names as $id => $nm) { if(isset($written[$id])) continue; fwrite($f, "$id\t$nm\n"); $people++; $this->conv_summary[$id] = array('contributor', false); } // contributors kept (Nov 27, 2026)
         fclose($f);
+        $src_lines = array("MoF source values: " . number_format(count($this->conv_mof_src)) . " distinct; already a reference (its citation kept): " . number_format($src_as_ref)
+                         . "; in Sources.tsv with the supplied citation: " . number_format($src_rows));
+        if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (\"source_citation\"): " . $this->conv_source_citation;
+        elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: no \"source_citation\" given (it adds them, with that citation)";
+        foreach($src_lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         $missing = array_diff_key($this->conv_ref_used, $written);
         foreach(array_keys($missing) as $id) $this->conv_debug["Sources.tsv: referenceID used in Traits.tsv but not in the reference table"][$id] = '';
 
@@ -703,13 +720,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             }
             fclose($h);
         }
-        $lines = array("Sources.tsv rows: " . number_format(count($written) + $people) . ": references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
+        $lines = array("Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": MoF source values with the supplied citation " . number_format($src_rows) . "; references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
                            . "; contributors kept, with their name: " . number_format($people),
                        $shared_file ? "References already in the master sources.tsv: " . number_format($in_shared) . " (same citation: " . number_format($in_shared - $differs) . ", different: " . number_format($differs) . "); new: " . number_format(count($written) - $in_shared)
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared");
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         echo "\n";
         if(!$meta && $this->conv_ref_used) echo "\nWARNING: the DwCA has no reference table: Sources.tsv has no references.\n";
+    }
+    private function conv_source_citation($text)
+    {   // (Dec 1, 2026) "source_citation" with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; then "YYYY" -> the year, e.g. 2026
+        $text = trim(preg_replace('/\s+/', ' ', $text)); // one line: no tabs or line breaks inside a field
+        if($text === '') exit("\nERROR: \"source_citation\" is blank. Give the citation for the MoF's source values, e.g. \"source_citation\": \"AmphibiaWeb. YYYY. https://amphibiaweb.org/ University of California, Berkeley, CA, USA. Accessed DD MMM YYYY.\"\n");
+        return str_replace('YYYY', date('Y'), str_replace('DD MMM YYYY', date('j M Y'), $text));
     }
     const ARCHIVE_TYPES = array('.tar.gz', '.tgz', '.zip'); // supported Zenodo file types; ".tar.gz" and ".zip" as "file_type"
     private function archive_type($file)

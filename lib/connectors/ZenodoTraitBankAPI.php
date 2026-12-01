@@ -726,11 +726,21 @@ class ZenodoTraitBankAPI
         // 4. metadata: the draft keeps the previous version's metadata; set today's publication date (required to publish) [+ version]
         $metadata = $draft['metadata'] ?? array();
         unset($metadata['prereserve_doi']); // read-only
-        // dates entries without a date (e.g. FishBase 12730071: [{"type":"created"},{"type":"updated"}]) make Zenodo refuse the update:
-        // HTTP 400 "metadata.dates: Invalid date provided." They carry nothing, so they are dropped.
+        // Dates (Dec 1, 2026): the draft's dates come from the deposit API, which leaves out the date of single-day entries
+        // (FishBase: [{"type":"created"},{"type":"updated"}] for Created 2017-09-27, Updated 2026-09-13). Sent back like that, Zenodo
+        // refuses them (HTTP 400 "metadata.dates: Invalid date provided."), and dropping them lost FishBase's Created date on Nov 23, 2026.
+        // So the dates are taken, complete, from the latest published version (the draft is a copy of it), see zenodo_record_dates().
+        if (($full = $this->zenodo_record_dates($domain, $record_id, $token)) !== false) {
+            if ($full) $metadata['dates'] = $full; else unset($metadata['dates']);
+        }
+        else echo "NOTE: Cannot read the Dates of record $record_id in full; using the draft's (single-day dates may be missing)\n";
+        // entries still without any date (only possible when the read above failed) would make Zenodo refuse the update: dropped, and named
         if (isset($metadata['dates']) && is_array($metadata['dates'])) {
-            $kept = array_values(array_filter($metadata['dates'], fn($d) => trim((string) ($d['start'] ?? '')) !== '' || trim((string) ($d['end'] ?? '')) !== '' || trim((string) ($d['date'] ?? '')) !== ''));
-            if (($n = count($metadata['dates']) - count($kept)) > 0) echo "Removed $n date entr" . ($n == 1 ? "y" : "ies") . " without a date from the metadata (Zenodo refuses them)\n";
+            $has_date = fn($d) => trim((string) ($d['start'] ?? '')) !== '' || trim((string) ($d['end'] ?? '')) !== '' || trim((string) ($d['date'] ?? '')) !== '';
+            $kept = array_values(array_filter($metadata['dates'], $has_date));
+            $gone = array_filter($metadata['dates'], fn($d) => !$has_date($d) && strtolower((string) ($d['type'] ?? '')) !== 'updated'); // "updated" is replaced below anyway
+            if ($gone) echo "WARNING: Removed " . count($gone) . " date entr" . (count($gone) == 1 ? "y" : "ies") . " without a date from the metadata (Zenodo refuses them): ["
+                          . implode('], [', array_map(fn($d) => (string) ($d['type'] ?? '?'), $gone)) . "]. Add the date(s) again by hand on Zenodo.\n";
             if ($kept) $metadata['dates'] = $kept; else unset($metadata['dates']);
         }
         $metadata['publication_date'] = gmdate("Y-m-d"); // UTC, as Zenodo dates its records
@@ -805,9 +815,29 @@ class ZenodoTraitBankAPI
         echo "Reusing the open draft {$d['id']}, unchanged since it was created ({$d['created']}): $html\n";
         return $url;
     }
-    private function zenodo_api_request($method, $url, $token, $json = null, $upload_file = null)
+    private function zenodo_record_dates($domain, $record_id, $token)
+    {   /* (Dec 1, 2026) the Dates of a published record, complete, in the deposit API's form: array(array('start', 'end', 'type'[, 'description'])).
+           The deposit API leaves the date out of single-day entries: FishBase's "Created 2017-09-27" comes back as {"type": "created"},
+           so it was dropped as empty, and lost from FishBase's Nov 23, 2026 version (record 24477264). Zenodo's own (InvenioRDM) format
+           has it: {"date": "2017-09-27", "type": {"id": "created"}}; a range is "2017-09-27/2018-01-01".
+           Returns false if the record can't be read (then the draft's dates are used, as before). */
+        [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/records/$record_id", $token, null, null, "application/vnd.inveniordm.v1+json");
+        if ($code != 200 || !isset($res['metadata'])) return false;
+        $dates = array();
+        foreach ((array) ($res['metadata']['dates'] ?? array()) as $d) {
+            $type = is_array($d['type'] ?? null) ? (string) ($d['type']['id'] ?? '') : (string) ($d['type'] ?? '');
+            $when = trim((string) ($d['date'] ?? ''));
+            if ($type === '') continue;
+            $parts = explode('/', $when, 2);
+            $x = array('start' => $parts[0], 'end' => $parts[1] ?? $parts[0], 'type' => $type);
+            if (trim((string) ($d['description'] ?? '')) !== '') $x['description'] = (string) $d['description'];
+            $dates[] = $x;
+        }
+        return $dates;
+    }
+    private function zenodo_api_request($method, $url, $token, $json = null, $upload_file = null, $accept = "application/json")
     {   // Zenodo REST call; the token goes in the Authorization header only (never in the URL). Returns array(HTTP code, decoded JSON body).
-        $headers = array("Authorization: Bearer $token", "Accept: application/json");
+        $headers = array("Authorization: Bearer $token", "Accept: $accept");
         $ch = curl_init($url);
         $opts = array(CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
                       CURLOPT_USERAGENT => "EOL-Zenodo-connector/1.0", // Zenodo returns HTTP 403 when User-Agent is empty

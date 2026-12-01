@@ -68,6 +68,12 @@ echo "\nRunning resource_id: [$resource_id]\n";
 
 if(!isset($param['resource_type'])) exit("\nERROR: resource_type not set.\n");
 
+/* One run at a time (Dec 1, 2026): every run loads the whole Dynamic Hierarchy (5.4 million rows, 8-13 GB),
+   and two at once ran out of memory in the Jenkins container (TB 005 + TB 002 were both killed on Nov 30).
+   A second run waits here for its turn, with a message saying which run is ahead; it is not an error.
+   The lock is released when this process ends, however it ends (finished, failed or killed). */
+$GLOBALS['match_taxa_2DH_lock'] = wait_for_turn_to_load_DH($param['resource_id']); // keep the handle open until the run ends
+
 $source_id = $resource_id; //e.g. "Brazilian_Flora-with-hC_neo4j_1" -> source file
 $dwca_file = DOC_ROOT . "/applications/content_server/resources/".$source_id.".tar.gz";
 $resource_id .= "_eolID"; //the DwCA with the new column eolID from DH -> target file
@@ -92,5 +98,50 @@ function process_resource_url($dwca_file, $param, $timestart)
     /* This will be processed in DwCA_MatchTaxa2DH.php which will be called from DwCA_Utility.php */
     $func->convert_archive($preferred_rowtypes, $excluded_rowtypes);
     Functions::finalize_dwca_resource($resource_id, false, true, $timestart);
+}
+function wait_for_turn_to_load_DH($resource_id)
+{
+    $lock_file = '/tmp/match_taxa_2DH.lock'; // shared by every run in the same container
+    $fp = @fopen($lock_file, 'c+');
+    if(!$fp) {
+        echo "\nWARNING: cannot open the lock file [$lock_file], so this run does not wait for its turn.\n";
+        return false;
+    }
+    $check_every = 30;  // seconds
+    $remind_every = 300; // seconds
+    $waited = 0; $last_ahead = '';
+    while(!flock($fp, LOCK_EX | LOCK_NB)) {
+        $ahead = describe_run_ahead($fp);
+        if($waited == 0 || $ahead['id'] !== $last_ahead || $waited % $remind_every == 0) {
+            $line = str_repeat('-', 100);
+            if($waited == 0) {
+                echo "\n$line\nWAITING FOR TURN: only one match_taxa_2DH runs at a time.";
+                echo "\n  Ahead of this job: " . $ahead['text'];
+                echo "\n  Why: each run loads the whole Dynamic Hierarchy (5.4 million rows, 8-13 GB of memory); two at once run out of memory and both get killed.";
+                echo "\n  Nothing to do: this job starts by itself when it is its turn. Other jobs may be waiting too; the next turn goes to whichever checks first.";
+                echo "\n  (checks every $check_every seconds; a reminder every " . ($remind_every/60) . " minutes)\n$line\n";
+            }
+            else echo "\nSTILL WAITING (" . round($waited/60) . " min so far). Ahead of this job: " . $ahead['text'] . "\n";
+            $last_ahead = $ahead['id'];
+        }
+        sleep($check_every);
+        $waited += $check_every;
+    }
+    if($waited) echo "\nTURN STARTED after waiting " . round($waited/60) . " min. Loading the Dynamic Hierarchy now.\n";
+    // tell the runs that come after this one who is ahead of them
+    $me = array('resource_id' => $resource_id, 'job' => (string) getenv('JOB_NAME'), 'build' => (string) getenv('BUILD_NUMBER'), 'started' => time(), 'pid' => getmypid());
+    ftruncate($fp, 0); rewind($fp);
+    fwrite($fp, json_encode($me)); fflush($fp);
+    return $fp;
+}
+function describe_run_ahead($fp)
+{
+    rewind($fp);
+    $r = json_decode((string) stream_get_contents($fp), true);
+    if(!is_array($r) || !@$r['resource_id']) return array('id' => '?', 'text' => "another match_taxa_2DH run (details not written yet)");
+    $text = "[" . $r['resource_id'] . "]";
+    if(@$r['job']) $text .= " (Jenkins: " . basename($r['job']) . ($r['build'] ? " #" . $r['build'] : '') . ")";
+    $text .= ", running for " . round((time() - $r['started'])/60) . " min";
+    return array('id' => $r['pid'] . '_' . $r['started'], 'text' => $text);
 }
 ?>

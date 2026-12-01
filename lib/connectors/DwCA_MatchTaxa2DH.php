@@ -232,7 +232,28 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
         self::prepare_orthographic_variants(); //stems of this DwCA's taxa and the DH names that share them
         self::process_table($meta, 'match_canonical');
         // self::process_table($meta, 'write_archive'); // COPIED TEMPLATE
+        self::release_DH(); // the DH isn't needed after matching (Dec 1, 2026)
         self::debug_reports();
+    }
+    private function release_DH()
+    {   /* Every taxon is matched and written by now. The rest of the run (reports, the DwCA's tar.gz) doesn't use the DH,
+           so its 5.4 million rows are freed here instead of being held until the run ends.
+           Then the next match_taxa_2DH run waiting for its turn may start (the lock is taken in match_taxa_2DH.php). */
+        $before = self::rss_GB();
+        unset($this->DH, $this->DH_by_stem, $this->taxon_stem);
+        gc_collect_cycles();
+        gc_mem_caches(); // give the freed memory back to the system
+        echo "\nDynamic Hierarchy released from memory: " . $before . " GB -> " . self::rss_GB() . " GB (process memory).\n";
+        if($fp = @$GLOBALS['match_taxa_2DH_lock']) {
+            flock($fp, LOCK_UN);
+            echo "Turn released: the next match_taxa_2DH run (if one is waiting) may start now; this run only writes its files from here on.\n";
+        }
+    }
+    private function rss_GB()
+    {
+        $status = @file_get_contents('/proc/self/status');
+        if($status && preg_match('/VmRSS:\s+(\d+)\s+kB/', $status, $m)) return round($m[1]/1048576, 2);
+        return round(memory_get_usage(true)/1073741824, 2); // no /proc (e.g. macOS): PHP's own count
     }
     private function process_table($meta, $what)
     {   //print_r($meta);

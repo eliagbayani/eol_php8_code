@@ -1246,7 +1246,11 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
             $ref['volume'] = $g($m, 1); $ref['issue'] = $g($m, 2) !== '' ? $g($m, 2) : $g($m, 3); $ref['year'] = $g($m, 4); $ref['page'] = $g($m, 5); $ref['page_end'] = $g($m, 6);
             $vol_at = $m[0][1]; unset($year_end); // the year comes after the journal here
         }
+        //   (b2) (Dec 2, 2026) a slash instead of the colon, in reference.tab's own style with the year at the end (Brazilian Flora: 825 rows were
+        //        'not found' with "No volume and page could be read"), e.g. "Phytologia,70(1)/47,1991." -> 70, 1, 47 and "Nova Hedwigia,95/337-372,2012."
+        //        -> 95, '', 337-372. Only right after a comma and before ",YEAR" at the end, so a web address or a date (e.g. "25/12/2001") isn't read.
         elseif(preg_match_all('/(?<![\w.])(\d{1,4}[A-Z]?)\s*(?:\(([^()]{1,20})\))?\s*:\s*' . $P . '/u', $s, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)
+            || preg_match_all('/(?<=,)\s*(\d{1,4}[A-Z]?)\s*(?:\(([^()]{1,20})\))?\s*\/\s*' . $P . '(?=\s*[.,;]?\s*,\s*' . $Y . '\.?\s*$)/u', $s, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)
             || (preg_match_all('/(?<![\w.])(\d{1,4}[A-Z]?)\s*(?:\(([^()]{1,20})\))?\s*,\s*(?:pp?\.\s*)?(\d{1,5})\s*[-\x{2013}\x{2014}\x{00F1}]\s*(\d{1,5})(?!\d)/u', $s, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)
                 && ($all = array_values(array_filter($all, fn($x) => !(preg_match('/^' . $Y . '$/', $x[3][0]) && preg_match('/^' . $Y . '$/', $x[4][0])
                        && ($ref['year'] === '' || in_array($ref['year'], array($x[3][0], $x[4][0]), true))))))) ) {

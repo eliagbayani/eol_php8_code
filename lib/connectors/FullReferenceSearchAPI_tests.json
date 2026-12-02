@@ -2934,6 +2934,56 @@
     "DOI": "10.1183/09031936.03.00057003"
    },
    "why": "Only person IDs are skipped: a WoRMS source page (not a person page) or any other identifier is searched as usual (same as crossref-sample-1)."
+  },
+  {
+   "id": "reference-1dd32a0c",
+   "source": "BrazilianFlora_reference.tab (Jenkins build 16, Dec 2, 2026)",
+   "full_reference": "Aptroot, A.; Sipman, H. J. M & Cáceres, M. E. S.. 2013. Lichenologist,45(2)/172,2013.",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.1017/s0024282912000734"
+   },
+   "why": "Brazilian Flora slash style 'VOLUME(ISSUE)/PAGE' before ',YEAR' (Dec 2, 2026): volume 45, issue 2, page 172 (inside 169-198). Was 'not found': no volume and page read."
+  },
+  {
+   "id": "reference-a5327a72",
+   "source": "BrazilianFlora_reference.tab (Jenkins build 16, Dec 2, 2026)",
+   "full_reference": "Giaconti, C. & Vital, D.M.. 1989. Acta Bot. Brasil.,3/169-177,1989.",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.1590/s0102-33061989000300016"
+   },
+   "why": "Brazilian Flora slash style 'VOLUME/PAGE-PAGE' before ',YEAR' (Dec 2, 2026): volume 3, pages 169-177. Was 'not found': no volume and page read."
+  },
+  {
+   "id": "reference-f9dc84fc",
+   "source": "BrazilianFlora_reference.tab (Jenkins build 16, Dec 2, 2026)",
+   "full_reference": "SILVA, W.L.S.; MORIM, M.P.; IGANCI, J.R.V.; SANTOS, J.U.M.. 2016. Phytotaxa,288 (2)/187–192,2016.",
+   "expect": {
+    "status": "possible",
+    "DOI": "10.11646/phytotaxa.288.2.10"
+   },
+   "why": "Brazilian Flora slash style with a space and an en dash, 'VOLUME (ISSUE)/PAGE–PAGE' (Dec 2, 2026): CrossRef gives no page, so 'possible'. Was 'not found'."
+  },
+  {
+   "id": "reference-0e717ed2",
+   "source": "BrazilianFlora_reference.tab (Jenkins build 16, Dec 2, 2026)",
+   "full_reference": "Ireland, R.R. & Buck, W.R.. 2009. Smithsonian Contr. Bot.,93/1-97,2009.",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.5479/si.0081024x.93"
+   },
+   "why": "Brazilian Flora slash style (Dec 2, 2026): Smithsonian Contributions to Botany number 93 is CrossRef's issue, not its volume (volume_as_issue). Was 'not found'."
+  },
+  {
+   "id": "reference-d2898e2c",
+   "source": "BrazilianFlora_reference.tab (Jenkins build 16, Dec 2, 2026)",
+   "full_reference": "Melo, E.. 1998. Rodriguésia,50(76/77): 19-37.,1998.",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.1590/2175-78601998199950767702"
+   },
+   "why": "A slash inside the issue, 'VOLUME(ISSUE/ISSUE): PAGE', is still read by the colon rule (b), not the slash rule (b2): guards the order of the rules (Dec 2, 2026)."
   }
  ]
 }

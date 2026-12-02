@@ -398,14 +398,14 @@ class AnalyzeMoF_API
         foreach($parts as $k => $id) if(isset($this->kept_ref_ids[$id])) { $parts[$k] = self::new_ref_id($id); $hit = true; }
         return $hit ? implode(str_contains($value, ';') ? ';' : '|', $parts) : $value;
     }
-    private static function split_reference_ids($value)
+    public static function split_reference_ids($value)
     {   // "a1;b2", "a1|b2" or "a1; b2" -> array('a1', 'b2'): the identifiers in a referenceID value
         // (Nov 30, 2026) the ';' of an old-style (SICI) DOI is not a separator, e.g. https://doi.org/10.1577/1548-8659(1967)96[407:MFMHME]2.0.CO;2
         // stays whole (was split into '...2.0.CO' and '2', so its reference.tab row was trimmed as unused). Same rule as LegacyDwCAMaintenanceAPI::conv_reference_ids().
         $parts = preg_split('/[;|]/', self::protect_sici_dois((string) $value));
         return array_values(array_filter(array_map(fn($x) => trim(str_replace("\x01", ';', $x)), $parts), fn($x) => $x !== ''));
     }
-    private static function protect_sici_dois($value)
+    public static function protect_sici_dois($value)
     {   // the ';' before the last part of an old-style DOI ("CO;2", "co;2-3") -> \x01, so it isn't taken as a separator
         return preg_replace('/(co);(\d(?:-[0-9a-z])?)(?=\s*(?:;|\||$))/i', "$1\x01$2", (string) $value);
     }

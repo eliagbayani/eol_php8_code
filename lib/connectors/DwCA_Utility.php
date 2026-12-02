@@ -9,6 +9,8 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class DwCA_Utility
 {
+    // (Dec 2, 2026) for params['resource'] 'add_canonical_Katja' (run_gnparser_dwca.php) these are written by DwCA_RunGNParser, not carried over here
+    const GNPARSER_OWN_ROWTYPES = array("http://eol.org/schema/reference/reference", "http://rs.gbif.org/terms/1.0/reference", "http://eol.org/schema/media/document");
     function __construct($folder = NULL, $dwca_file = NULL, $params = array())
     {
         if($folder) {
@@ -221,6 +223,8 @@ class DwCA_Utility
             if($excluded_rowtypes) { //1st client is environments_2_eol.php -> apply_old_formats_filters()
                 if(in_array($row_type, $excluded_rowtypes)) continue;
             }
+            // (Dec 2, 2026) run_gnparser_dwca.php: reference.tab and media are written by DwCA_RunGNParser (references used only by media/taxa are removed)
+            if(@$this->params['resource'] == "add_canonical_Katja" && in_array($row_type, DwCA_Utility::GNPARSER_OWN_ROWTYPES)) continue;
             if(@$this->extensions[$row_type]) { //process only defined row_types
                 // if(@$this->extensions[$row_type] == 'document') continue; //debug only
                 echo "\nprocessing...DwCA_Utility...x: [$row_type]: ".@$this->extensions[$row_type]."...\n";

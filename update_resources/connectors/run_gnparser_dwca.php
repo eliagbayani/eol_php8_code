@@ -10,6 +10,12 @@ php update_resources/connectors/run_gnparser_dwca.php _ '{"resource_id": "globi_
 php update_resources/connectors/run_gnparser_dwca.php _ '{"resource_id": "WoRMS2EoL"}'
 
 
+References (Dec 2, 2026): reference.tab keeps only the references used as referenceID by the MoF, associations or occurrences.
+A reference used only by media and/or taxa, or by nothing, is removed, and its ID is dropped from the media and taxon referenceID
+(the other IDs stay; the row stays). The console shows the counts (rows in, kept, removed: only media | only taxa | media and taxa | used by nothing),
+and the removed ones are listed in neo4j_debug/[resource_id]_neo4j_1_references_removed_[date].tsv (referenceID, used_by, full_reference).
+Done in DwCA_RunGNParser::trim_references(); DwCA_Utility doesn't carry over reference.tab and media for this step.
+
 Initialy this library only does the API lookup service.
 Now the command line gnparser option is the default. No more lookup, very slow and too many API calls.
 

@@ -76,8 +76,112 @@ class DwCA_RunGNParser
         /*Array(
             [0] => http://rs.tdwg.org/dwc/terms/taxon
         )*/
+        self::trim_references($tables); // (Dec 2, 2026) before the taxon pass, which drops the removed referenceIDs from the taxa
         self::process_table($meta, 'write_archive');
+        self::write_media($tables);
+        self::references_summary();
         if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id."_gnparser", $this->neo4j_debug_folder);
+    }
+    /* ---------- (Dec 2, 2026) reference.tab keeps only the references used as referenceID by the MoF, associations or occurrences.
+    A reference used only by media and/or taxa, or by nothing, is removed, and its ID is dropped from the media and taxon referenceID values
+    (the other IDs stay; the row stays even if its referenceID ends up blank). Report: neo4j_debug/[resource_id]_references_removed_[date].tsv
+    DwCA_Utility doesn't carry over reference.tab and media for this step (DwCA_Utility::GNPARSER_OWN_ROWTYPES); they are written here. */
+    private function trim_references($tables)
+    {
+        $this->ref_removed = array(); $this->ref_stats = false; $this->ref_cleaned = array('media' => 0, 'taxon' => 0);
+        $ref_tbl = false;
+        foreach(array("http://eol.org/schema/reference/reference", "http://rs.gbif.org/terms/1.0/reference") as $tbl) if(@$tables[$tbl][0]) { $ref_tbl = $tbl; break; }
+        if(!$ref_tbl) { echo "\nreference.tab: none in this DwCA; nothing to trim.\n"; return; }
+        require_library('connectors/AnalyzeMoF_API'); // its split_reference_ids(): "a;b", "a|b", "a; b"; the ';' of an old-style DOI (...CO;2) isn't a separator
+        $use = array(); // [id][trait|media|taxon]
+        $from = array("http://rs.tdwg.org/dwc/terms/measurementorfact" => 'trait', "http://eol.org/schema/association" => 'trait', "http://rs.tdwg.org/dwc/terms/occurrence" => 'trait',
+                      "http://eol.org/schema/media/document" => 'media', "http://rs.tdwg.org/dwc/terms/taxon" => 'taxon');
+        foreach($from as $tbl => $who) {
+            if(!($meta = @$tables[$tbl][0])) continue;
+            foreach(self::read_rows($meta) as $rec) {
+                foreach(AnalyzeMoF_API::split_reference_ids((string) @$rec['http://eol.org/schema/reference/referenceID']) as $id) $use[$id][$who] = '';
+            }
+        }
+        $s = array('in' => 0, 'kept' => 0, 'kept_also_media_taxa' => 0, 'only media' => 0, 'only taxa' => 0, 'media and taxa' => 0, 'used by nothing' => 0, 'report' => '');
+        $removed_rows = array();
+        foreach(self::read_rows($tables[$ref_tbl][0]) as $rec) { $s['in']++;
+            $id = (string) @$rec['http://purl.org/dc/terms/identifier'];
+            $u = (array) @$use[$id];
+            if(isset($u['trait'])) {
+                $s['kept']++; if(isset($u['media']) || isset($u['taxon'])) $s['kept_also_media_taxa']++;
+                $o = new \eol_schema\Reference();
+                foreach($rec as $uri => $val) { $field = self::get_field_from_uri($uri); $o->$field = $val; }
+                $this->archive_builder->write_object_to_file($o);
+                continue;
+            }
+            if(isset($u['media']) && isset($u['taxon'])) $used_by = 'media and taxa';
+            elseif(isset($u['media']))                   $used_by = 'only media';
+            elseif(isset($u['taxon']))                   $used_by = 'only taxa';
+            else                                         $used_by = 'used by nothing';
+            $s[$used_by]++;
+            $this->ref_removed[$id] = '';
+            $removed_rows[] = array($id, str_replace('only ', '', $used_by), str_replace(array("\t", "\n", "\r"), ' ', (string) @$rec['http://eol.org/schema/reference/full_reference']));
+        }
+        if($removed_rows) {
+            $file = $this->neo4j_debug_folder . '/' . $this->resource_id . '_references_removed_' . date('Y-m-d') . '.tsv';
+            $fh = fopen($file, 'w');
+            fwrite($fh, implode("\t", array('referenceID', 'used_by', 'full_reference')) . "\n");
+            foreach($removed_rows as $r) fwrite($fh, implode("\t", $r) . "\n");
+            fclose($fh);
+            $s['report'] = $file;
+        }
+        $this->ref_stats = $s;
+    }
+    private function drop_removed_ref_ids($value, $table)
+    {   // the referenceID value without the removed IDs, joined with "; "; counted if it changed
+        if(!$this->ref_removed || (string) $value === '') return $value;
+        $ids = AnalyzeMoF_API::split_reference_ids((string) $value);
+        $kept = array_values(array_filter($ids, fn($id) => !isset($this->ref_removed[$id])));
+        if(count($kept) == count($ids)) return $value;
+        $this->ref_cleaned[$table]++;
+        return implode('; ', $kept);
+    }
+    private function write_media($tables)
+    {   // carried over as DwCA_Utility::carry_over() does (a Text object with a blank description is skipped), minus the removed referenceIDs
+        if(!($meta = @$tables["http://eol.org/schema/media/document"][0])) return;
+        echo "\nwrite_media: [$meta->file_uri]...\n";
+        $k = 'http://eol.org/schema/reference/referenceID';
+        foreach(self::read_rows($meta) as $rec) {
+            if(isset($rec[$k])) $rec[$k] = self::drop_removed_ref_ids($rec[$k], 'media');
+            $o = new \eol_schema\MediaResource();
+            foreach($rec as $uri => $val) { $field = self::get_field_from_uri($uri); $o->$field = $val; }
+            if($o->type == 'http://purl.org/dc/dcmitype/Text' && !$o->description) continue;
+            $this->archive_builder->write_object_to_file($o);
+        }
+    }
+    private function references_summary()
+    {
+        if(!($s = $this->ref_stats)) return;
+        $n = fn($x) => number_format($x);
+        $removed = $s['in'] - $s['kept'];
+        echo "\n" . str_repeat('-', 100);
+        echo "\nreference.tab: " . $n($s['in']) . " rows in -> " . $n($s['kept']) . " kept, " . $n($removed) . " removed";
+        echo "\n  kept: used by MoF, associations or occurrences: " . $n($s['kept']) . " (also used by media or taxa: " . $n($s['kept_also_media_taxa']) . ")";
+        echo "\n  removed: only media: " . $n($s['only media']) . " | only taxa: " . $n($s['only taxa']) . " | media and taxa: " . $n($s['media and taxa']) . " | used by nothing: " . $n($s['used by nothing']);
+        echo "\nreferenceID cleaned in media rows: " . $n($this->ref_cleaned['media']) . " | taxon rows: " . $n($this->ref_cleaned['taxon']);
+        echo "\nreport: " . ($s['report'] ? $s['report'] : "none (nothing removed)");
+        echo "\n" . str_repeat('-', 100) . "\n";
+    }
+    private function read_rows($meta)
+    {   // the rows of a table, keyed by the full term URIs
+        $i = 0;
+        foreach(new FileIterator($meta->file_uri) as $line => $row) { $i++;
+            if($meta->ignore_header_lines && $i == 1) continue;
+            if(!$row) continue;
+            $tmp = explode("\t", $row);
+            $rec = array(); $k = 0;
+            foreach($meta->fields as $field) {
+                if(!$field['term']) continue;
+                $rec[$field['term']] = trim((string) @$tmp[$k]);
+                $k++;
+            }
+            yield $rec;
+        }
     }
     private function process_table($meta, $what)
     {   //print_r($meta);
@@ -113,6 +217,8 @@ class DwCA_RunGNParser
                 [http://rs.tdwg.org/dwc/terms/taxonomicStatus] => accepted
                 [http://purl.org/dc/terms/modified] => 2018-08-10 11:58:06.954
             )*/
+
+            if(isset($rec['referenceID'])) $rec['referenceID'] = self::drop_removed_ref_ids($rec['referenceID'], 'taxon'); // (Dec 2, 2026) see trim_references()
 
             // /* Not recognized fields e.g. WoRMS2EoL.zip
             if(isset($rec['rights'])) unset($rec['rights']);

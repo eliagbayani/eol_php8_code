@@ -607,7 +607,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $topic = "Contributors vs the master sources.tsv (master not changed)";
         if(!$this->conv_contrib['kept']) return;
         $no_name = array_diff_key($this->conv_contrib['kept'], $names);
-        foreach(array_keys($no_name) as $id) $this->conv_debug["Contributors kept, but with no name (not in Sources.tsv; in referenceID)"][$id] = '';
+        // (Dec 2, 2026) each one is also printed: in Traits.tsv's referenceID, but no Sources.tsv row says who it is
+        if($no_name) {
+            echo "\nContributor IDs not found in the agent table (nor the Terms list), so not in Sources.tsv (still in Traits.tsv referenceID): " . number_format(count($no_name));
+            foreach($no_name as $id => $vals) echo "\n  $id (" . number_format($vals) . " values)";
+        }
+        foreach($no_name as $id => $vals) $this->conv_debug["Contributor IDs not found in the agent table (nor the Terms list): not in Sources.tsv; still in Traits.tsv referenceID"]["$id (" . number_format($vals) . " values)"] = '';
         $master = array(); // identifier => citation, only for our contributors
         $shared_file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
         if($shared_file && ($h = fopen($shared_file, 'r'))) {
@@ -623,7 +628,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $lines = array("Contributors in Sources.tsv (with a name): " . number_format(count($names)),
                        $shared_file ? "Already in the master sources.tsv: " . number_format(count($master)) . " (with a different citation: " . number_format(count($differs)) . "); new to the master: " . number_format(count($new)) . " (not added: the master is not changed by this task)"
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared",
-                       "Kept, but with no name (not in Sources.tsv; in referenceID, so References Maintenance will list it as unmappable): " . number_format(count($no_name)));
+                       "Not found in the agent table (nor the Terms list), so not in Sources.tsv (still in referenceID; References Maintenance will list it as unmappable): " . number_format(count($no_name)));
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug[$topic][$l] = ''; }
         foreach($new as $id => $cit) $this->conv_debug["Contributors new to the master sources.tsv (in Sources.tsv; not added to the master)"]["$id\t$cit"] = '';
         foreach($differs as $id => $cit) $this->conv_debug["Contributors already in the master with a different citation"]["$id -- master: [$cit] ours: [{$names[$id]}]"] = '';
@@ -664,7 +669,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $out[] = "Table 3. Contributors: " . $n($valid + $madeup + $other) . " distinct IDs";
         $out[] = $row(array('with valid identifier', 'only made-up EOL URI or hash identifier', 'other, left out', 'total'), $w);
         $out[] = $row(array($n($valid), $n($madeup), $n($other), $n($valid + $madeup + $other)), $w);
-        $out[] = "(valid = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, in Sources.tsv as /contributor; " . $n($valid - $with_name) . " with no name, in referenceID only)";
+        $out[] = "(valid = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, added to Sources.tsv; "
+               . $n($valid - $with_name) . " not found in the agent table (nor the Terms list), so not in Sources.tsv)"; // (Dec 2, 2026) clearer; those IDs are listed above and in the report
         echo "\n\nSources.tsv summary\n" . implode("\n", $out) . "\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) {
             fwrite($h, "=============================================================[" . date('Y-m-d') . "]\nSources.tsv summary\n" . implode("\n", $out) . "\n");

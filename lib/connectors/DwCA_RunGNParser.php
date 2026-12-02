@@ -120,7 +120,7 @@ class DwCA_RunGNParser
             else                                         $used_by = 'used by nothing';
             $s[$used_by]++;
             $this->ref_removed[$id] = '';
-            $removed_rows[] = array($id, str_replace('only ', '', $used_by), str_replace(array("\t", "\n", "\r"), ' ', (string) @$rec['http://eol.org/schema/reference/full_reference']));
+            $removed_rows[] = array($id, str_replace(array('only ', 'used by '), '', $used_by), str_replace(array("\t", "\n", "\r"), ' ', (string) @$rec['http://eol.org/schema/reference/full_reference']));
         }
         if($removed_rows) {
             $file = $this->neo4j_debug_folder . '/' . $this->resource_id . '_references_removed_' . date('Y-m-d') . '.tsv';

@@ -2984,6 +2984,50 @@
     "DOI": "10.1590/2175-78601998199950767702"
    },
    "why": "A slash inside the issue, 'VOLUME(ISSUE/ISSUE): PAGE', is still read by the colon rule (b), not the slash rule (b2): guards the order of the rules (Dec 2, 2026)."
+  },
+  {
+   "id": "fishbase-authority-year-no-zero",
+   "source": "fishbase.tar.gz without the '0' (Dec 3, 2026)",
+   "full_reference": "Takahashi, T. and K. Nakaya. Callochromis stappersii (Boulenger, 1914) from Lake Tanganyika, a junior synonym of C. pleurospilus (Boulenger, 1906) (Perciformes, Cichlidae). Ichthyol. Res. 45(4):413-418. (Ref. 35977)",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.1007/bf02725196",
+    "parsed_year": ""
+   },
+   "why": "The same citation without FishBase's '0' (fishbase.tar.gz, fixed Dec 3, 2026): the year is still lost (its '(Ref. N)' at the end is enough), so '1914'/'1906' of the species authorities isn't taken for the year."
+  },
+  {
+   "id": "fishbase-volume-is-year-no-zero",
+   "source": "fishbase.tar.gz without the '0' (Dec 3, 2026)",
+   "full_reference": "Fink, W.L. Revision of the piranha genus Pygocentrus. Copeia 1993(3):665-687. (Ref. 27142)",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.2307/1447228",
+    "parsed_year": "1993"
+   },
+   "why": "The same citation without FishBase's '0' (Dec 3, 2026): the year lost, but a volume numbered by its year (Copeia 1993) is still kept as the year."
+  },
+  {
+   "id": "fishbase-f906fbab-no-zero",
+   "source": "fishbase.tar.gz without the '0' (Dec 3, 2026)",
+   "full_reference": "Boulenger, G.A. Descriptions of three new African cichlid fishes of the genus Tilapia, preserved in the British Museum. Ann. Mag. Nat. Hist. (Ser. 8) 10:138-140. (Ref. 1887)",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.1080/00222931208693206",
+    "parsed_year": ""
+   },
+   "why": "The same citation without FishBase's '0' (Dec 3, 2026): no year read, still matched."
+  },
+  {
+   "id": "fishbase-cb27d373-no-zero",
+   "source": "fishbase.tar.gz without the '0' (Dec 3, 2026)",
+   "full_reference": "Hata, H., S. Lavoué and H. Motomura. ﻿Description of three new species previously identified as Stolephorus bengalensis (Dutt & Babu Rao, 1959) or Stolephorus insularis Hardenberg, 1933 and a re-description of S. bengalensis (Chordata, Osteichthyes, Clupeiformes, Engraulidae). ZooKeys 1121(0):145-173. (Ref. 130210)",
+   "expect": {
+    "status": "matched",
+    "DOI": "10.3897/zookeys.1121.84171",
+    "parsed_year": ""
+   },
+   "why": "A hidden character (U+FEFF) after the '0' kept the old 'zero' rule from firing, so '1959' in the title was taken for the year ('possible'). Without the '0', its '(Ref. N)' says the year is lost: matched."
   }
  ]
 }

@@ -8,6 +8,8 @@ Tasks:
 - download_file_from_zenodo: see process_legacy_dwca.php
 - convert_dwca_to_new_input_files: a legacy DwCA -> TraitBank input files Taxon.tsv, Traits.tsv and Sources.tsv, the same kind of files as the
   Zenodo TraitBank datasets' input_files (e.g. TB_files/22943466_Sexual_Syst_and_Char_TraitBank/input_files/). Rules in process_legacy_dwca.php.
+- remove_fishbase_year_zero (Dec 3, 2026): removes FishBase's stray '0' where the year should be from the citations (reference.tab's full_reference)
+  of a FishBase DwCA, e.g. fishbase.tar.gz: "Trewavas, E.0 Tilapiine ..." -> "Trewavas, E. Tilapiine ...". See remove_fishbase_year_zero().
 ----------------------------------------------------
 */
 // convert_dwca_to_new_input_files: child MoF records (with a parentMeasurementID) that must NOT become a metadata column in Traits.tsv.
@@ -49,6 +51,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         elseif($task == 'convert_dwca_to_new_input_files') {
             $result = self::convert_dwca_to_new_input_files();
+        }
+        elseif($task == 'remove_fishbase_year_zero') {
+            $result = self::remove_fishbase_year_zero();
         }
         else echo "\nERROR: Unknown task [$task].\n";
 
@@ -803,6 +808,84 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(count($archives) == 1) return $archives[0];
         echo "\nThe Zenodo record has " . number_format(count($archives)) . " archive files among its " . number_format(count($paths)) . " files:\n - " . implode("\n - ", $paths) . "\n";
         return false;
+    }
+    function remove_fishbase_year_zero()
+    {   /* (Dec 3, 2026) FishBase's citations have a '0' where the year should be, right after the authors: "Trewavas, E.0 Tilapiine fishes ...".
+           Full Reference Search already left it out of what it sends to CrossRef; this removes it from the DwCA itself, so the citations that reach the
+           Sources list and the Data Managers are clean. Only reference.tab's full_reference changes (the rule: FullReferenceSearchAPI::fishbase_year_zero_fix());
+           its identifier and uri stay as they are (the MoF, media and taxa point to the identifier), and every other file is kept byte for byte.
+           fishbase.tar.gz can't be made again (42.php's source file is no longer available), so the archive itself is fixed.
+             php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz"}'              (preview: counts and examples, changes nothing)
+             php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz", "apply": 1}'  (fixes it; backup: fishbase.tar.gz.bak_YYYYmmdd)
+           "source": a .tar.gz in CONTENT_RESOURCE_LOCAL_PATH. A second run finds no '0' and changes nothing. Exit code 1 on an error. */
+        $fail = function($msg, $temp_dir = '') { echo "\nERROR: $msg Nothing was changed.\n"; if($temp_dir !== '' && is_dir($temp_dir)) recursive_rmdir($temp_dir); exit(1); };
+        $source = trim((string) ($this->param['source'] ?? ''));
+        $apply = !empty($this->param['apply']);
+        if($source === '') $fail("Give \"source\", the DwCA's file name, e.g. \"source\": \"fishbase.tar.gz\".");
+        if(!preg_match('/^[A-Za-z0-9_.-]+\.tar\.gz$/', $source)) $fail("\"source\" [$source] must be a .tar.gz file name only (no folder), e.g. \"source\": \"fishbase.tar.gz\".");
+        $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/"; $file = $dir . $source;
+        if(!is_file($file)) $fail("[$file] not found.");
+        echo "\nFishBase's stray '0' in the citations of [$file] (" . number_format(filesize($file)) . " bytes, " . date("Y-m-d H:i", filemtime($file)) . "): "
+           . ($apply ? "FIXING it (\"apply\": 1)." : "PREVIEW only, nothing is changed (add \"apply\": 1 to fix it).") . "\n";
+
+        $temp_dir = $dir . "remove_fishbase_year_zero_" . getmypid() . "/";
+        if(is_dir($temp_dir)) recursive_rmdir($temp_dir);
+        if(!mkdir($temp_dir, 0775, true)) $fail("Cannot create folder [$temp_dir].");
+        echo "Unpacking...\n";
+        exec("tar -xzf " . escapeshellarg($file) . " -C " . escapeshellarg($temp_dir) . " 2>&1", $output, $exit_code);
+        if($exit_code !== 0) $fail("Cannot extract [$file]: " . implode(" ", $output), $temp_dir);
+        $ref_file = $temp_dir . "reference.tab";
+        if(!is_file($ref_file)) $fail("No reference.tab at the top of [$source].", $temp_dir);
+
+        // reference.tab, line by line (no quoting), so every other byte stays as it is
+        $in = fopen($ref_file, 'r'); $out_file = $ref_file . ".new"; $out = fopen($out_file, 'w');
+        $header_line = fgets($in); fwrite($out, $header_line);
+        $header = explode("\t", rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $header_line), "\r\n"));
+        $col = false; foreach($header as $i => $h) if(strtolower(basename(str_replace('#', '/', trim($h)))) === 'full_reference') { $col = $i; break; }
+        if($col === false) { fclose($in); fclose($out); $fail("reference.tab has no full_reference column. Its columns: [" . implode(", ", $header) . "].", $temp_dir); }
+        $n = array('rows' => 0, 'changed' => 0, 'unchanged' => 0); $examples = array(); $unchanged = array(); $kinds = array();
+        while(($line = fgets($in)) !== false) {
+            if(trim($line) === '') { fwrite($out, $line); continue; }
+            $n['rows']++;
+            $eol = preg_match('/\r?\n$/', $line, $e) ? $e[0] : ''; $f = explode("\t", substr($line, 0, strlen($line) - strlen($eol)));
+            $old = (string) ($f[$col] ?? '');
+            $new = FullReferenceSearchAPI::fishbase_year_zero_fix($old, $found);
+            if($new !== $old) {
+                $n['changed']++; $f[$col] = $new;
+                $k = preg_replace('/\p{Lu}/u', 'A', preg_replace('/\p{Ll}+/u', 'a', $found)); $kinds[$k] = ($kinds[$k] ?? 0) + 1; // e.g. "E.0" -> "A.0", "Ruwet0" -> "Aa0"
+                if(count($examples) < 5 || ($kinds[$k] == 1 && count($examples) < 12)) $examples[] = array($old, $new);
+            }
+            else { $n['unchanged']++; if(count($unchanged) < 200) $unchanged[] = $old; }
+            fwrite($out, implode("\t", $f) . $eol);
+        }
+        fclose($in); fclose($out);
+        echo "\nreference.tab: " . number_format($n['rows']) . " citations; " . number_format($n['changed']) . " with the '0' (removed" . ($apply ? "" : " in the preview") . "); "
+           . number_format($n['unchanged']) . " without it (kept as they are).\n";
+        if($examples) { echo "\nExamples (before -> after):\n"; foreach($examples as $x) echo "  " . mb_substr($x[0], 0, 110) . "\n  -> " . mb_substr($x[1], 0, 110) . "\n\n"; }
+        if($unchanged) { echo "Citations without the '0'" . ($n['unchanged'] > 200 ? " (the first 200)" : "") . ", kept as they are (most give their year):\n"; foreach($unchanged as $t) echo "  " . mb_substr($t, 0, 150) . "\n"; }
+
+        if(!$apply || $n['changed'] == 0) {
+            recursive_rmdir($temp_dir);
+            echo "\n" . ($n['changed'] == 0 ? "Nothing to fix: [$source] has no FishBase '0' left. Nothing was changed." : "Preview only: nothing was changed. To fix it, run again with \"apply\": 1.") . "\n";
+            return $n;
+        }
+        if(!rename($out_file, $ref_file)) $fail("Cannot write the new reference.tab.", $temp_dir);
+        echo "\nPacking...\n";
+        $part = $file . ".part"; if(is_file($part)) unlink($part); // never leave a half-written archive
+        $output = array();
+        exec("tar -czf " . escapeshellarg($part) . " -C " . escapeshellarg($temp_dir) . " . 2>&1", $output, $exit_code);
+        recursive_rmdir($temp_dir);
+        if($exit_code !== 0) { if(is_file($part)) unlink($part); $fail("Cannot pack the new archive: " . implode(" ", $output)); }
+        $backup = $file . ".bak_" . date("Ymd");
+        if(is_file($backup)) $backup = $file . ".bak_" . date("Ymd_His");
+        if(!copy($file, $backup)) { unlink($part); $fail("Cannot make the backup [$backup]."); }
+        touch($backup, filemtime($file));
+        if(!rename($part, $file)) { unlink($part); $fail("Cannot replace [$file] (the backup [$backup] was made)."); }
+        chmod($file, 0644);
+        echo "Done: [$file] (" . number_format(filesize($file)) . " bytes): " . number_format($n['changed']) . " citations fixed.\n"
+           . "Backup of the old one: [$backup]\n"
+           . "The archives made from it (e.g. fishbase-with-hC, FishBase_TraitBank_1_0.tar.gz) get the fixed citations when they're made again from it.\n";
+        return $n;
     }
     private function save_final_version($source, $final, $file_type, $temp_dir)
     {   // $source (e.g. .zip) -> $final (e.g. .tar.gz): copied if same type, else converted (files at the top of the archive, as in our other DwCA .tar.gz files)

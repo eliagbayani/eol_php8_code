@@ -1120,8 +1120,27 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
     }
     private static function year_lost($changes)
     {   /* (Nov 23, 2026) a FishBase citation whose year was lost: FishBase's '0' where the year was ('zero') and its reference number at the end ('ref_n').
-           Both, as the '0' rule alone also fires on other citations that have their year, e.g. "... (2015). ... Version 1.0 Smithsonian ..." (4 in GloBI's reference.tab). */
-        return isset($changes['zero']) && isset($changes['ref_n']);
+           Not the '0' rule alone, as it also fires on other citations that have their year, e.g. "... (2015). ... Version 1.0 Smithsonian ..." (4 in GloBI's reference.tab).
+           (Dec 3, 2026) The reference number alone is enough now: fishbase.tar.gz's citations no longer have the '0' (fishbase_year_zero_fix(), run once on the
+           archive by process_legacy_dwca.php "remove_fishbase_year_zero"), and only FishBase citations end with "(Ref. N)": checked on Dec 3, 2026, every FishBase
+           citation that ends with it had the '0' (39,269 of 39,381; the other 112 give their year and no reference number), and no other dataset's reference.tab
+           has it (GloBI, WoRMS, ZooKeys, Brazilian Flora, Shelled animal body mass, Tree carbon estimates: 0). */
+        return isset($changes['ref_n']);
+    }
+    static function fishbase_year_zero_fix($s, &$found = null)
+    {   /* (Dec 3, 2026) FishBase's '0' where the year should be, removed from the citation itself (used on fishbase.tar.gz by LegacyDwCAMaintenanceAPI's
+           "remove_fishbase_year_zero"; clean_full_reference() keeps its own narrower 'zero' rule, so the searches sent to CrossRef stay as before):
+             the first '0' right after a letter, '.', ')', ']', '…' or '’' and before a space, e.g. "Trewavas, E.0 Tilapiine" -> "Trewavas, E. Tilapiine",
+             "J.-C. Ruwet0 Ecology" -> "J.-C. Ruwet. Ecology" (a period after a name), "(ed.)0 Tilapia" -> "(ed.) Tilapia", "and …0 Feeding" -> "and … Feeding",
+             "Samb, B.0 pers. comm." -> "Samb, B. pers. comm.", "Hilton-Taylor, C.0 2000 IUCN" -> "Hilton-Taylor, C. 2000 IUCN";
+             or a year followed by '.0': "Pollom, R. 2019.0 Squalus" -> "Pollom, R. 2019. Squalus".
+           Not a '0' after a digit and a dot, e.g. "Version 1.0 Smithsonian". $found: the text changed, e.g. "E.0" (or '' when nothing was). */
+        $found = '';
+        if(!preg_match('/(?<!\d\.)(?<=[\p{L}.)\]\x{2026}\x{2019}])0(?=\s)|(?<=\b\d{4}\.)0(?=\s)/u', (string) $s, $m, PREG_OFFSET_CAPTURE)) return $s;
+        $at = $m[0][1]; $before = substr($s, 0, $at);
+        $add = preg_match('/\p{L}$/u', $before) ? '.' : ''; // "Ruwet0 " -> "Ruwet. "
+        $found = (preg_match('/\S*$/u', $before, $w) ? $w[0] : '') . '0';
+        return $before . $add . substr($s, $at + 1);
     }
     private static function year_as_volume($s, $year)
     {   // (Nov 23, 2026) the year is where the volume goes, e.g. "Copeia 1993(3):665-687", "Proc. Zool. Soc. Lond. 1899:98-143": a real year, kept when FishBase lost the year

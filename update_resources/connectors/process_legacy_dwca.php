@@ -21,6 +21,10 @@ php process_legacy_dwca.php _ '{"task": "download_file_from_zenodo", "concept_id
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "concept_id": "13318109", "supplied_name": "AmphibiaWeb"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
+
+(Dec 3, 2026) FishBase's stray '0' where the year should be ("Trewavas, E.0 Tilapiine ..."), removed from the citations of fishbase.tar.gz (reference.tab):
+php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz"}'              //preview: counts and examples, changes nothing
+php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz", "apply": 1}'  //fixes it; backup: fishbase.tar.gz.bak_YYYYmmdd
     - (Dec 1, 2026) the citation for the MoF's source values: update_resources/connectors/files/legacy_dwca_source_citations.tsv (in git), columns
       name, source_citation; one row per dataset, name = the convert's [name] (the output folder's [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase.
       With a row, every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once, as identifier, with that citation.
@@ -112,6 +116,8 @@ if(!is_array($param) || empty($param['task'])) {
 }
 
 require_library('connectors/ZenodoTraitBankAPI');
+require_library('connectors/GenerateTB_Files_Functions');
+require_library('connectors/FullReferenceSearchAPI'); // remove_fishbase_year_zero: FullReferenceSearchAPI::fishbase_year_zero_fix()
 require_library('connectors/LegacyDwCAMaintenanceAPI');
 $func = new LegacyDwCAMaintenanceAPI($param);
 $func->start();

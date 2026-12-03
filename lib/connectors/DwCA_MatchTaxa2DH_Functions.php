@@ -237,7 +237,6 @@ class DwCA_MatchTaxa2DH_Functions
         if($this->run_debug2_YN) {
             $this->debug['total EOL IDs'] = count(@$this->debug2['total EOLids'] ?? array());
             $this->debug['EOL ID assignments'] = @$this->debug2['EOLid assignments'];
-            echo "\n\nAncestryIndexVer: [".$this->AncestryIndexVer."]";
             echo "\ntotal EOL IDs (unique): [".@$this->debug['total EOL IDs']."]";
             echo "\nEOL ID assignments (multiple taxa can be assigned with same EOLid): [".@$this->debug['EOL ID assignments']."]\n";
         }

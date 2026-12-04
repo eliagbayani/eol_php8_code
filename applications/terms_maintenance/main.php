@@ -58,20 +58,20 @@ function local_copy_note($ret)
          . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
 }
 function changes_html($ret)
-{   // (Dec 4, 2026) "Changes from Zenodo's latest": new, changed and removed terms (the Google Sheet vs Zenodo's latest Terms file), with a few
-    // examples each (TermsMaintenanceAPI::changes_from_zenodo()). So a check shows that the Data Manager's edits were seen, before the upload.
+{   // (Dec 4, 2026) "Changes from Zenodo's latest": new, changed and removed terms (the Google Sheet vs Zenodo's latest Terms file), each
+    // one listed (up to TermsMaintenanceAPI::CHANGE_EXAMPLES of each kind) (TermsMaintenanceAPI::changes_from_zenodo()). So a check shows that the Data Manager's edits were seen, before the upload.
     $c = $ret['changes'] ?? null;
     if(!$c) return '';
     $rec = h($ret['zenodo_record'] ?? '');
     $out = "<h4 style='margin-bottom:4px'>Changes from Zenodo's latest" . ($rec !== '' ? " (record $rec)" : '') . "</h4>";
     if(!$c['new'] && !$c['changed'] && !$c['removed']) return $out . "<p style='margin-top:0'>None: every term in Google Sheets is the same as on Zenodo.</p>";
     $out .= "<p style='margin-top:0'><b>" . number_format($c['new']) . " new, " . number_format($c['changed']) . " changed, " . number_format($c['removed']) . " removed</b> term(s)"
-          . " (row = the row in Google Sheets)" . ($c['new'] + $c['changed'] + $c['removed'] > 3 * TermsMaintenanceAPI::CHANGE_EXAMPLES ? "; only a few examples of each are shown" : '') . ".</p><ul style='margin-top:0'>";
+          . " (row = the row in Google Sheets).</p><ul style='margin-top:0'>";
     foreach(array('new' => 'New', 'changed' => 'Changed', 'removed' => 'Removed') as $kind => $label) {
         if(!$c[$kind]) continue;
         $out .= "<li><b>$label (" . number_format($c[$kind]) . ")</b><ul>";
         foreach($c['examples'][$kind] as $e) $out .= "<li>" . h(TermsMaintenanceAPI::change_text($e)) . "</li>";
-        if($c[$kind] > count($c['examples'][$kind])) $out .= "<li>... and " . number_format($c[$kind] - count($c['examples'][$kind])) . " more</li>";
+        if($c[$kind] > count($c['examples'][$kind])) $out .= "<li>... and " . number_format($c[$kind] - count($c['examples'][$kind])) . " more (only the first " . number_format(TermsMaintenanceAPI::CHANGE_EXAMPLES) . " are listed)</li>";
         $out .= "</ul></li>";
     }
     return $out . "</ul>";

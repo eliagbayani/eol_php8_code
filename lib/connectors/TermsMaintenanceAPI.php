@@ -213,10 +213,10 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']), 'rows' => $rows,
                      'dup_groups' => array_filter($groups, fn($uris) => count($uris) > 1));
     }
-    const CHANGE_EXAMPLES = 5; // examples of each kind of change, in the log and on the page
+    const CHANGE_EXAMPLES = 500; // every change is listed, in the log and on the page (Dec 4, 2026: all, not 5 examples); a cap only for a sheet rewritten in bulk
     private function changes_from_zenodo($rows, $zenodo_rows)
     {   /* (Dec 4, 2026) the Google Sheet vs Zenodo's latest Terms file, term by term (matched by [uri]): new, changed and removed terms,
-           with up to CHANGE_EXAMPLES examples each. Before, a check that passed said only "no errors", so a sheet that the Data Manager had
+           each one listed (up to CHANGE_EXAMPLES of each kind). Before, a check that passed said only "no errors", so a sheet that the Data Manager had
            updated looked the same as one she hadn't touched. Printed in the log; the page shows it from $ret['changes'].
            Returns array('new' => n, 'changed' => n, 'removed' => n, 'examples' => array('new' => [...], 'changed' => [...], 'removed' => [...])).
            An example: array('row' => sheet row or '', 'name', 'type', 'uri', 'fields' => array(column => array(old, new)) for a changed term). */

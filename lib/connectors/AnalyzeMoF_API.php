@@ -144,8 +144,7 @@ class AnalyzeMoF_API
         $this->debug = array();
         $temp = CONTENT_RESOURCE_LOCAL_PATH . 'neo4j_analyzed'; if(!is_dir($temp)) mkdir($temp);
         $this->neo4j_analyzed_folder = $temp;
-        $this->modulo = 20000;
-        if(strpos($this->resource_id, 'globi_assoc_finale') === 0) $this->modulo = 100000;
+        $this->modulo = 20000; // progress echo every [modulo] rows; a table of a million rows or more uses 100,000 (see progress_modulo())
     }
     /*================================================================= STARTS HERE ======================================================================*/
     private function initial()
@@ -165,8 +164,6 @@ class AnalyzeMoF_API
     }
     function start($info)
     {   
-        // progress echo every [modulo] rows in process_table(); must be set before the 1st process_table() call
-        // resource_id here already ends in "_analyzed", e.g. "globi_assoc_finale_analyzed"
         self::initial();
         // /* Read the DwCA in question:
         $tables = $info['harvester']->tables; // print_r($tables); exit;
@@ -486,11 +483,24 @@ class AnalyzeMoF_API
     {
         return substr($aType, 0, 4) == 'http' && !isset($this->eol_term_associations[$aType]);
     }
+    private function progress_modulo($file)
+    {   // Dec 4, 2026: a table of a million rows or more prints its progress every 100,000 rows, not every 20,000. Lines counted once per file.
+        if(!isset($this->line_counts[$file])) {
+            $n = 0;
+            if($fh = @fopen($file, 'r')) {
+                while(!feof($fh)) $n += substr_count((string) fread($fh, 8388608), "\n");
+                fclose($fh);
+            }
+            $this->line_counts[$file] = $n;
+        }
+        return ($this->line_counts[$file] >= 1000000) ? 100000 : $this->modulo;
+    }
     private function process_table($meta, $what, $class = false)
     {   echo "\nprocess_table analyze: [$what] [$meta->file_uri]...\n"; $i = 0;
+        $modulo = self::progress_modulo($meta->file_uri);
         foreach (new FileIterator($meta->file_uri) as $line => $row) {
             $i++;
-            if (($i % $this->modulo) == 0) echo "\n" . number_format($i) . " - ";
+            if (($i % $modulo) == 0) echo "\n" . number_format($i) . " - ";
             if ($meta->ignore_header_lines && $i == 1) continue;
             if (!$row) continue;
             // $row = Functions::conv_to_utf8($row); //possibly to fix special chars. but from copied template

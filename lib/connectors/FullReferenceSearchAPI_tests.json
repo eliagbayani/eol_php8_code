@@ -2594,12 +2594,11 @@
    "source": "Recheck for the Data Manager's review of AmphibiaWeb (Nov 25, 2026)",
    "full_reference": "Groner, A. 1986. Specificity and safety of baculoviruses. pp. 177-202 in: Granados, R.R. and Federici, B.A. [eds.], The biology of baculoviruses, Vol 1: Biological properties and molecular biology. CRC Press, Boca Raton. ; Adams, J.R., and McClintock, J.T. 1991. Baculoviridae. nuclear polyhedrosis viruses Part 1. Nuclear polyhedrosis viruses of insects. pp. 87-204 in Adams, J.R. and Bonami, J.R. [Eds.] Atlas of Invertebrate Viruses. CRC Press, Boston.; Belloncik, S., Lavallee, C., and Hamelin, C. 1986. Relative pathogenicity of nuclear polyhedrosis viruses from Mamestra brassicae, Euxoa messoria, Agrotis segetum, Autographa californica, and Heliothis spp. for larvae of Euxoa scandens (Lepidoptera: Noctuidae). J. Invertebr. Pathol. 47:8-11.",
    "expect": {
-    "status": "possible",
-    "DOI": "10.1016/0022-2011(86)90157-6",
-    "checks_contains": "author=differs",
-    "requires": "author_title_checks"
+    "status": "skipped",
+    "DOI": "",
+    "note_contains": "separated by \";\""
    },
-   "why": "Several references joined in one text: the DOI is for the second one (Belloncik et al. 1986). Its authors come after the first reference's year, so they don't count as co-authors, and it stays 'possible', not 'matched'."
+   "why": "Several references joined in one text with \";\". Searched as a whole, it got the DOI of the third one (Belloncik et al. 1986, 10.1016/0022-2011(86)90157-6) as 'possible'. (Dec 4, 2026) Skipped like a \" | \" list: one DOI can't stand for all of them."
   },
   {
    "id": "aw-elias-editors-not-co-authors",
@@ -3034,33 +3033,33 @@
    "source": "GloBI analyze_MoF run of Dec 3, 2026 (stopped)",
    "full_reference": "Wallace, F. G., 1966. The trypanosomatid parasites of insects and arachnids. Exp. Parasitol. 18: 124-193.; Wallace, F. G., and Clark, T. B. 1959. Flagellate parasites of the fly, Phaenicia sericata (Meigen). Journal of Protozoology 6: 58-61.",
    "expect": {
-    "status": "not found",
+    "status": "skipped",
     "DOI": "",
-    "requires": "author_title_checks"
+    "note_contains": "separated by \";\""
    },
-   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.1111/j.1550-7408.1959.tb03927.x (1959) of a LATER citation in the list; now that search is skipped for such rows (citations_in_semicolon_list())."
+   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.1111/j.1550-7408.1959.tb03927.x (1959) of a LATER citation in the list. Since Dec 4, 2026 such rows aren't searched at all, like a \" | \" list (citations_in_semicolon_list())."
   },
   {
    "id": "globi-cc6f980a-levine-list",
    "source": "GloBI analyze_MoF run of Dec 3, 2026 (stopped)",
    "full_reference": "Levine, N.D. 1988. The Protozoan Phylum Apicomplexa. Vol. 1. CRC Press, Boca Raton, FL.; Levine, N.D., 1984. Nomenclatural corrections and new taxa in the apicomplexan protozoa. Transactions of the American Microscopical Society 103(2): 195-204.",
    "expect": {
-    "status": "not found",
+    "status": "skipped",
     "DOI": "",
-    "requires": "author_title_checks"
+    "note_contains": "separated by \";\""
    },
-   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.2307/3226242 (1984) of a LATER citation in the list; now that search is skipped for such rows (citations_in_semicolon_list())."
+   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.2307/3226242 (1984) of a LATER citation in the list. Since Dec 4, 2026 such rows aren't searched at all, like a \" | \" list (citations_in_semicolon_list())."
   },
   {
    "id": "globi-436cad61-brooks-list",
    "source": "GloBI analyze_MoF run of Dec 3, 2026 (stopped)",
    "full_reference": "Brooks, W. M. 1993. Host-parasitoid-pathogen interactions; Chapter 11. In Ignoffo, C.M., et al. [eds.] Parasites and Pathogens of Insects. Vol. 2: Pathogens. Academic Press. Inc.; Brooks, W. M., Hazard, E. I. and Becnel, J., 1985. Two new species of Nosema (Microsporida: Nosematidae) from the Mexican bean beetle Epilachna varivestis (coleoptera: Coccinellidae). J. Protozool. 32: 525-535.",
    "expect": {
-    "status": "not found",
+    "status": "skipped",
     "DOI": "",
-    "requires": "author_title_checks"
+    "note_contains": "separated by \";\""
    },
-   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.1111/j.1550-7408.1985.tb04056.x (1985) of a LATER citation in the list; now that search is skipped for such rows (citations_in_semicolon_list())."
+   "why": "Several citations in one row, split by ';'. Until Dec 4, 2026 the second search without the year gave it the DOI 10.1111/j.1550-7408.1985.tb04056.x (1985) of a LATER citation in the list. Since Dec 4, 2026 such rows aren't searched at all, like a \" | \" list (citations_in_semicolon_list())."
   },
   {
    "id": "globi-67215a92-author-list-semicolons",

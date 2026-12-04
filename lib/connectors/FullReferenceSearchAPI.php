@@ -459,7 +459,8 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
         $row['parsed_page'] = $ref['page'] . ($ref['page_end'] !== '' ? '-' . $ref['page_end'] : '');
         if(($note = self::person_note($identifier)) !== '') return array_merge($row, array('status' => 'skipped', 'review_note' => $note)); // (Nov 27, 2026) a person: first of all
         // (Nov 26, 2026) a list of references joined with " | ": skipped before a DOI written in it is checked, as one work's DOI can't stand for the list
-        if(self::joined_references($full_reference) >= 2) return array_merge($row, array('status' => 'skipped', 'review_note' => self::not_searched_note($full_reference)));
+        // (Dec 4, 2026) the same for several citations split by ";" (citations_in_semicolon_list()): about 400 GloBI rows got one of their citations' DOI
+        if(self::joined_references($full_reference) >= 2 || self::citations_in_semicolon_list($full_reference) >= 2) return array_merge($row, array('status' => 'skipped', 'review_note' => self::not_searched_note($full_reference)));
         if($cands = self::doi_candidates($full_reference, $span)) { // the citation gives its own DOI: no search
             foreach($cands as $doi) { $r = $this->doi_given($row, $doi, $full_reference); if(!self::doi_unregistered($r)) return $r; }
             /* (Nov 22, 2026) neither CrossRef nor DataCite has it (mistyped, or cut short): never used as the DOI. The citation without it is searched
@@ -1032,6 +1033,7 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
     {   // why a full_reference (cleaned, with no DOI given) is not sent to CrossRef: its review_note; '' = it is searched. Used by find_DOI() and the estimate.
         if(preg_match(self::UNPUBLISHED, $text))        return "Unpublished data: not a published work, so it has no DOI: not searched.";
         if(($n = self::joined_references($text)) >= 2)  return "Several references joined in one, separated by \"|\" ($n of them): one DOI can't stand for all of them, so not searched.";
+        if(($n = self::citations_in_semicolon_list($text)) >= 2) return "Several references joined in one, separated by \";\" ($n of them): one DOI can't stand for all of them, so not searched."; // (Dec 4, 2026)
         if(mb_strlen($text) < self::MIN_LENGTH)         return 'Too short to search.';
         if(preg_match(self::BARE_LINK, $text))          return 'Only a link, not a citation: not searched.';
         if(preg_match(self::NO_SPACE, $text))           return 'An identifier or code with no spaces, not a citation: not searched.';
@@ -1377,7 +1379,7 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
     }
     private function count_one_row(&$n, &$seen, $full_reference, $doi_column = '')
     {   $ref = self::clean_full_reference(trim($full_reference), $changes); // as find_DOI() searches it, in the same order
-        if(self::joined_references($ref) >= 2) { $n['skipped']++; return; } // a list of references joined with " | " (Nov 26, 2026), before a DOI in it
+        if(self::joined_references($ref) >= 2 || self::citations_in_semicolon_list($ref) >= 2) { $n['skipped']++; return; } // a list of references joined with " | " (Nov 26, 2026) or ";" (Dec 4, 2026), before a DOI in it
         if(($doi = self::doi_in_text($ref)) !== '' || ($doi = self::doi_in_column($doi_column)) !== '') $url = $this->crossref_works_url . "/" . substr(self::doi_url($doi), strlen("https://doi.org/")); // a DOI given: CrossRef's record of it is read, no search (as find_DOI -> doi_given)
         elseif(self::not_searched_note($ref) !== '') { $n['skipped']++; return; } // not searched (find_DOI's rules)
         else { $year = $this->parse_full_reference($ref)['year']; if(self::year_lost($changes) && !self::year_as_volume($ref, $year)) $year = '';

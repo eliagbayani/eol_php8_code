@@ -110,9 +110,10 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
 
         // 3. QC
         if(($zenodo = self::get_zenodo_terms()) === false) return false;
+        $changes = self::changes_from_zenodo($rows, $zenodo['rows']); // (Dec 4, 2026) what the check found changed, said in the log and on the page
         self::qc($rows, $zenodo['dup_groups']);
         $ret = self::finish(count($rows), $terms_tsv, $dry_run, $publish, $zenodo);
-        if($ret) $ret['source'] = $source;
+        if($ret) { $ret['source'] = $source; $ret['changes'] = $changes; }
         return $ret;
     }
     private function qc($rows, $zenodo_dup_groups)
@@ -200,15 +201,48 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $lines = explode("\n", file_get_contents($tmp)); unlink($tmp);
         $h = explode("\t", rtrim($lines[0], "\r"));
         [$in, $it, $iu] = array(array_search('name', $h), array_search('type', $h), array_search('uri', $h));
-        $groups = array(); $n = 0;
+        $groups = array(); $n = 0; $rows = array(); // $rows: every term, as array(column => value), for changes_from_zenodo()
         foreach($lines as $i => $line) {
             if($i == 0 || trim($line) === '') continue;
             $v = explode("\t", rtrim($line, "\r")); $n++;
             $groups[($v[$in] ?? '') . "\t" . ($v[$it] ?? '')][] = $v[$iu] ?? '';
+            $rec = array(); foreach(self::COLUMNS as $name) { $k = array_search($name, $h, true); $rec[$name] = $k === false ? '' : ($v[$k] ?? ''); }
+            $rows[] = $rec;
         }
         echo "Zenodo's latest Terms: record {$latest['id']}, [" . self::ZENODO_FILENAME . "] " . number_format($n) . " rows\n";
-        return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']),
+        return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']), 'rows' => $rows,
                      'dup_groups' => array_filter($groups, fn($uris) => count($uris) > 1));
+    }
+    const CHANGE_EXAMPLES = 5; // examples of each kind of change, in the log and on the page
+    private function changes_from_zenodo($rows, $zenodo_rows)
+    {   /* (Dec 4, 2026) the Google Sheet vs Zenodo's latest Terms file, term by term (matched by [uri]): new, changed and removed terms,
+           with up to CHANGE_EXAMPLES examples each. Before, a check that passed said only "no errors", so a sheet that the Data Manager had
+           updated looked the same as one she hadn't touched. Printed in the log; the page shows it from $ret['changes'].
+           Returns array('new' => n, 'changed' => n, 'removed' => n, 'examples' => array('new' => [...], 'changed' => [...], 'removed' => [...])).
+           An example: array('row' => sheet row or '', 'name', 'type', 'uri', 'fields' => array(column => array(old, new)) for a changed term). */
+        $z = array(); foreach($zenodo_rows as $rec) if(!isset($z[$rec['uri']])) $z[$rec['uri']] = $rec; // a duplicate uri: the first one (QC reports duplicates)
+        $seen = array(); $c = array('new' => 0, 'changed' => 0, 'removed' => 0, 'examples' => array('new' => array(), 'changed' => array(), 'removed' => array()));
+        $ex = function($kind, $r, $rec, $fields = array()) use (&$c) {
+            $c[$kind]++;
+            if(count($c['examples'][$kind]) < self::CHANGE_EXAMPLES) $c['examples'][$kind][] = array('row' => $r, 'name' => $rec['name'], 'type' => $rec['type'], 'uri' => $rec['uri'], 'fields' => $fields);
+        };
+        foreach($rows as $r => $rec) {
+            if(isset($seen[$rec['uri']])) continue; $seen[$rec['uri']] = 1;
+            if(!isset($z[$rec['uri']])) { $ex('new', $r, $rec); continue; }
+            $fields = array(); foreach(self::COLUMNS as $f) if($rec[$f] !== $z[$rec['uri']][$f]) $fields[$f] = array($z[$rec['uri']][$f], $rec[$f]);
+            if($fields) $ex('changed', $r, $rec, $fields);
+        }
+        foreach($z as $uri => $rec) if(!isset($seen[$uri])) $ex('removed', '', $rec);
+        echo "\nChanges from Zenodo's latest: " . number_format($c['new']) . " new, " . number_format($c['changed']) . " changed, " . number_format($c['removed']) . " removed term(s)\n";
+        foreach(array('new', 'changed', 'removed') as $kind) foreach($c['examples'][$kind] as $e) echo "    $kind: " . self::change_text($e) . "\n";
+        return $c;
+    }
+    static function change_text($e)
+    {   // one example as plain text, e.g. "row 645, body cavity [value] http://purl.obolibrary.org/obo/UBERON_0002323: type metadata -> value"
+        $cut = fn($v) => $v === '' ? '(blank)' : (mb_strlen($v) > 60 ? mb_substr($v, 0, 57) . '...' : $v);
+        $s = ($e['row'] !== '' ? "row {$e['row']}, " : '') . "{$e['name']} [{$e['type']}] {$e['uri']}";
+        if($e['fields']) $s .= ": " . implode("; ", array_map(fn($f, $v) => "$f " . $cut($v[0]) . " -> " . $cut($v[1]), array_keys($e['fields']), $e['fields']));
+        return $s;
     }
     private function add($severity, $check, $row, $uri, $name, $type, $field, $value, $message)
     {   // one QC finding = one report row; tabs and line breaks in values are replaced, so the report stays a valid TSV

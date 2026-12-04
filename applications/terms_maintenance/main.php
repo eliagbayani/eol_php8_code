@@ -57,6 +57,25 @@ function local_copy_note($ret)
          . " To download it, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
          . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
 }
+function changes_html($ret)
+{   // (Dec 4, 2026) "Changes from Zenodo's latest": new, changed and removed terms (the Google Sheet vs Zenodo's latest Terms file), with a few
+    // examples each (TermsMaintenanceAPI::changes_from_zenodo()). So a check shows that the Data Manager's edits were seen, before the upload.
+    $c = $ret['changes'] ?? null;
+    if(!$c) return '';
+    $rec = h($ret['zenodo_record'] ?? '');
+    $out = "<h4 style='margin-bottom:4px'>Changes from Zenodo's latest" . ($rec !== '' ? " (record $rec)" : '') . "</h4>";
+    if(!$c['new'] && !$c['changed'] && !$c['removed']) return $out . "<p style='margin-top:0'>None: every term in Google Sheets is the same as on Zenodo.</p>";
+    $out .= "<p style='margin-top:0'><b>" . number_format($c['new']) . " new, " . number_format($c['changed']) . " changed, " . number_format($c['removed']) . " removed</b> term(s)"
+          . " (row = the row in Google Sheets)" . ($c['new'] + $c['changed'] + $c['removed'] > 3 * TermsMaintenanceAPI::CHANGE_EXAMPLES ? "; only a few examples of each are shown" : '') . ".</p><ul style='margin-top:0'>";
+    foreach(array('new' => 'New', 'changed' => 'Changed', 'removed' => 'Removed') as $kind => $label) {
+        if(!$c[$kind]) continue;
+        $out .= "<li><b>$label (" . number_format($c[$kind]) . ")</b><ul>";
+        foreach($c['examples'][$kind] as $e) $out .= "<li>" . h(TermsMaintenanceAPI::change_text($e)) . "</li>";
+        if($c[$kind] > count($c['examples'][$kind])) $out .= "<li>... and " . number_format($c[$kind] - count($c['examples'][$kind])) . " more</li>";
+        $out .= "</ul></li>";
+    }
+    return $out . "</ul>";
+}
 function part($log, $from, $to = null)
 {   // the text of $log from the line starting with $from, up to (not including) the line starting with $to
     $i = strpos("\n$log", "\n$from"); if($i === false) return '';
@@ -71,6 +90,7 @@ if($action == 'check') {
     [$ret, $log] = run_task($api_class, array('task' => 'update_terms_from_googlesheet', 'dry_run_YN' => 1));
     if(!$ret) $out .= "<p class='bad'><b>The check could not run.</b> See the log below.</p>";
     else {
+        $out .= changes_html($ret); // (Dec 4, 2026) what changed in the sheet since Zenodo's latest version
         $out .= "<pre>" . h(part($log, "QC:", "QC ")) . "</pre>";
         if($ret['errors']) {
             $name = basename((string) $ret['report']);

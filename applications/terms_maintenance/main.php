@@ -8,6 +8,9 @@ namespace php_active_record;
    - Available error reports: the reports kept in Terms_maintenance/ (newest first), each with [Download]
    - [Upload to Zenodo] = php do_terms_mtce.php _ '{"task": "update_terms_from_googlesheet", "publish": 1, "file": "<the checked sheet download>"}'
        i.e. exactly the sheet download that was checked is QC'd again and published -- CANNOT be undone.
+   - [Download Terms file from Zenodo] (Dec 4, 2026; shown when our local copy in TB_files isn't Zenodo's latest) = exactly TermsMaintenanceAPI::download_command():
+       php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 1, "task": "download_only", "what": "Main:Terms file"}'
+       No password: it only downloads Zenodo's latest Terms into our local copy, and uploads nothing.
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 ini_set('error_reporting', false);
@@ -55,7 +58,20 @@ function local_copy_note($ret)
     if($local === $latest) return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . ").</small></p>";
     return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) is " . ($local === '' ? "missing" : "record " . h($local)) . "; Zenodo's latest is record " . h($latest) . ".</b>"
          . " To download it, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
-         . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
+         . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>"
+         . download_button($latest);
+}
+function download_button($latest)
+{   // (Dec 4, 2026) "OR you can click this button": runs the same command as the [Copy] box above (action download_terms); $latest = Zenodo's latest record, to confirm the download
+    return "<form method='post' action='main.php' style='margin-top:6px' onsubmit=\"this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';\">"
+         . "OR you can click this button: <input type='hidden' name='action' value='download_terms'><input type='hidden' name='expect' value='" . h($latest) . "'>"
+         . "<input type='submit' value='Download Terms file from Zenodo'>"
+         . "<span style='display:none; color:#008000; font-weight:bold'> Downloading from Zenodo. This can take a minute<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
+}
+function terms_local_record()
+{   // the Zenodo record of our local Terms copy (TB_files/22776577.record_id, written by the download), '' if none
+    $f = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776577.record_id";
+    return is_file($f) ? trim((string) file_get_contents($f)) : '';
 }
 function changes_html($ret)
 {   // (Dec 4, 2026) "Changes from Zenodo's latest": new, changed and removed terms (the Google Sheet vs Zenodo's latest Terms file), each
@@ -118,6 +134,26 @@ if($action == 'check') {
             $out .= local_copy_note($ret);
         }
     }
+    $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
+}
+elseif($action == 'download_terms') {
+    // (Dec 4, 2026) [Download Terms file from Zenodo]: exactly TermsMaintenanceAPI::download_command() (the [Copy] command), run in update_resources/connectors,
+    // as References Maintenance's [Download Sources from Zenodo]. Then our local copy's record is read again to say whether it worked.
+    set_time_limit(0);
+    $expect = preg_replace('/\D/', '', (string) ($_POST['expect'] ?? '')); // Zenodo's latest record when the button was shown
+    $before = terms_local_record();
+    $cmd = "cd " . escapeshellarg(dirname(__FILE__) . "/../../update_resources/connectors") . " && "
+         . preg_replace('/^php /', escapeshellarg(PHP_BINDIR . "/php") . " ", TermsMaintenanceAPI::download_command()) . " 2>&1";
+    $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", (string) shell_exec($cmd))));
+    $after = terms_local_record();
+    if($after !== '' && $after === $before && ($expect === '' || $after === $expect)) // e.g. the form posted again: the same version is never downloaded twice
+        $out .= "<p class='good'><b>Already up to date:</b> our local copy (TB_files, used by the pipelines) is Zenodo's latest version (record " . h($after) . "). Nothing was downloaded.</p>";
+    elseif($after !== '' && ($expect === '' || $after === $expect))
+        $out .= "<p class='good'><b>Downloaded:</b> our local copy (TB_files, used by the pipelines) is now Zenodo's latest version (record " . h($after) . ")"
+              . ($before !== '' && $before !== $after ? ", was record " . h($before) : '') . ".</p>";
+    else $out .= "<p class='bad'><b>The download didn't work:</b> our local copy is " . ($after === '' ? "still missing" : "still record " . h($after))
+              . ($expect !== '' ? " (Zenodo's latest is record " . h($expect) . ")" : '') . ". See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
+              . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
     $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
 }
 elseif($action == 'upload') {

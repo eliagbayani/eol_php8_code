@@ -193,8 +193,8 @@ elseif($action == 'upload') {
     /* "Checking...": the three dots hop one after the other, like on the other maintenance pages */
     .dots { display: inline-block; }
     .dots span { display: inline-block; animation: hop 1.2s ease-in-out infinite; }
-    .dots span:nth-child(2) { animation-delay: 0.2s; }
-    .dots span:nth-child(3) { animation-delay: 0.4s; }
+    .dots span:nth-child(2) { animation-delay: -1.0s; } /* negative (Dec 4, 2026): all 3 start at once, at the click; a positive delay never started in Chrome while the page waits for the server, so only dot 1 hopped */
+    .dots span:nth-child(3) { animation-delay: -0.8s; } /* = 0.2s and 0.4s behind dot 1 in the 1.2s hop, as before */
     @keyframes hop { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-5px); opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .dots span { animation: none; opacity: 1; } }
     /* a command with a [Copy] button, as on the References Maintenance page */

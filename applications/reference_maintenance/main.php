@@ -407,7 +407,7 @@ $st = status(); // after any change, so it shows the new state
     input[type=submit]:hover, button[type=submit]:hover { background: #25578f; }
     input[type=submit]:disabled, button[type=submit]:disabled { background: #e4e4e4; color: #888; border-color: #bbb; cursor: default; }
     td { text-align: left; vertical-align: top; }
-    .wait { display: none; color: #008000; font-weight: bold; } form { margin: 6px 0; }
+    .wait { display: none; color: #008000; font-weight: bold; white-space: nowrap; } /* nowrap (Dec 4, 2026): the message stays on one line, never split */ form { margin: 6px 0; }
     /* "Working...": the three dots hop one after the other, like running steps */
     .dots { display: inline-block; }
     .dots span { display: inline-block; animation: hop 1.2s ease-in-out infinite; }

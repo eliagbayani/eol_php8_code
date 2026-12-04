@@ -8,6 +8,9 @@ php update_resources/connectors/analyze_MoF.php _ '{"resource_id": "13318109_Amp
     Options for that search (Nov 25, 2026), as in do_full_reference_search.php; without them: no year limit, DataCite on (as before):
       "min_year": 1900         -> references published before 1900 are 'skipped', not searched (they keep their identifier)
       "datacite_search": false -> CrossRef only
+      "other_year_search": false -> no second search without the year for 'not found' rows (Dec 4, 2026). Its finds are few and only
+                                    'possible' (GloBI: 76 in 12,750 calls), so it is worth leaving out of big runs. e.g. GloBI:
+php update_resources/connectors/analyze_MoF.php _ '{"resource_id": "globi_assoc-with-hC_neo4j_1_eolID", "supplied_name": "GloBI", "other_year_search": false}'
     e.g. Brazilian Flora, with the same options as its Full Reference Search run (so every lookup comes from the cache):
 php update_resources/connectors/analyze_MoF.php _ '{"resource_id": "<Brazilian Flora id>", "min_year": 1900, "datacite_search": false}'
     "supplied_name" (Nov 27, 2026): a short name for the resource (letters, digits, '_' or '-'). Last step: every reference without a DOI gets it
@@ -34,7 +37,7 @@ if(!is_array($param) || empty($param['resource_id'])) { // (Nov 25, 2026) say wh
     exit(1);
 }
 // Full Reference Search options for the references (Nov 25, 2026): passed on as given; checked here, before any work
-$frs_options = array_intersect_key($param, array_flip(array('min_year', 'datacite_search')));
+$frs_options = array_intersect_key($param, array_flip(array('min_year', 'datacite_search', 'other_year_search')));
 require_library('connectors/ZenodoTraitBankAPI'); // GenerateTB_Files_Functions needs it (as in do_full_reference_search.php)
 require_library('connectors/GenerateTB_Files_Functions');
 require_library('connectors/FullReferenceSearchAPI');

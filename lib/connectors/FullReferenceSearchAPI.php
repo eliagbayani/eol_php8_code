@@ -628,6 +628,7 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
              - and no other candidate of that search passes too (two different DOIs: none).
            One more CrossRef call per such row (cached). Returns the row (possible), null (nothing) or 'stop'. Off with "other_year_search": false. */
         if(!$this->author_title_checks || !$this->other_year_search || !preg_match('/^\d{4}$/', $ref['year']) || $ref['author'] === '' || $ref['page'] === '') return null;
+        if(self::citations_in_semicolon_list($citation) >= 2) return null; // several citations in one row (Dec 4, 2026): it would find a LATER one's DOI
         // a title must be possible, else the search can't pass and would only cost a call: 3+ whole words (4+ letters, not abbreviated with a period)
         // besides the first author. Brazilian Flora's "Kuhlmann, J.G.. 1935. Notizbl. Königl. Bot. Gart. Berlin,12(115): 558,1935." has one ("Berlin");
         // "Dunn, E. R. (1954). ''The status of Siredon gracilis Baird.'' Copeia, 1954, 135-136." has "status", "Siredon", "gracilis", "Copeia"
@@ -1046,7 +1047,7 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
     }
     static function options_error($param)
     {   /* (Nov 25, 2026) the run's options, checked before any work: '' = all fine, else what is wrong (the caller prints it as an ERROR and stops).
-           Used by start() and by analyze_MoF.php, which passes "min_year" and "datacite_search" on to the search. */
+           Used by start() and by analyze_MoF.php, which passes "min_year", "datacite_search" and "other_year_search" on to the search. */
         $p = (array) $param;
         if(self::min_year_param($p) === false) return "\"min_year\" must be a year, e.g. \"min_year\": 1900 (rows published before it are skipped). Got: [" . json_encode($p['min_year']) . "]";
         foreach(array('datacite_search', 'author_title_checks', 'other_year_search') as $k) // a quoted "false" would count as on
@@ -1064,6 +1065,20 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
         // $year: the year read from the citation (find_DOI's, after its own fixes). Used by find_DOI() and the estimate.
         if(!$this->min_year || !preg_match('/^\d{4}$/', (string) $year) || (int) $year >= $this->min_year) return '';
         return "Published in $year, before {$this->min_year} (this run's \"min_year\"): not searched. CrossRef has almost no DOIs for works that old.";
+    }
+    static function citations_in_semicolon_list($text)
+    {   /* (Dec 4, 2026) how many citations are in a full_reference split by ";" (0 or 1 = one citation). A part counts when it starts like an
+           author ("Wallace, F. G.", "Lien, S-M."), has a year and 3+ words of 4+ letters. GloBI has such lists, e.g. "Wallace, F. G., 1966.
+           The trypanosomatid parasites of insects and arachnids. Exp. Parasitol. 18: 124-193.; Wallace, F. G., and Clark, T. B. 1959.
+           Flagellate parasites of the fly ...": the OTHER YEAR search gave 9 of them the DOI of a later citation in the list (9 of its 76 GloBI finds).
+           Not an author list split by ";" ("Queiroz, L.H.; de Carvalho, C.; ... 2009, 42(1), 9-14": one part has the year and the title),
+           nor Vancouver's "J Med. 2009;42(1):9-14" (the part after ";" has no author or words). */
+        if(!str_contains($text, ';')) return 0;
+        $n = 0;
+        foreach(explode(';', $text) as $part)
+            if(preg_match('/^\s*\p{Lu}[\p{L}\x{27}\x{2019}-]+,?\s+\p{Lu}\p{L}?[.-]/u', $part) && preg_match('/(?<!\d)(?:1[6-9]\d\d|20\d\d)(?!\d)/', $part)
+               && preg_match_all('/(?<!\p{L})\p{L}{4,}/u', $part) >= 3) $n++;
+        return $n;
     }
     static function joined_references($text)
     {   /* (Nov 26, 2026) how many references are joined in one full_reference with " | " (0 or 1 = not a list). TreeCarbonEstimates (TRY data)

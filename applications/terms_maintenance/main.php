@@ -69,10 +69,11 @@ function changes_html($ret)
           . " (row = the row in Google Sheets).</p><ul style='margin-top:0'>";
     foreach(array('new' => 'New', 'changed' => 'Changed', 'removed' => 'Removed') as $kind => $label) {
         if(!$c[$kind]) continue;
-        $out .= "<li><b>$label (" . number_format($c[$kind]) . ")</b><ul>";
+        $out .= "<li><b>$label (" . number_format($c[$kind]) . ")</b><ol>"; // numbered: 1-7 new, 1-9 changed ...
         foreach($c['examples'][$kind] as $e) $out .= "<li>" . h(TermsMaintenanceAPI::change_text($e)) . "</li>";
-        if($c[$kind] > count($c['examples'][$kind])) $out .= "<li>... and " . number_format($c[$kind] - count($c['examples'][$kind])) . " more (only the first " . number_format(TermsMaintenanceAPI::CHANGE_EXAMPLES) . " are listed)</li>";
-        $out .= "</ul></li>";
+        $out .= "</ol>";
+        if($c[$kind] > count($c['examples'][$kind])) $out .= "<div>... and " . number_format($c[$kind] - count($c['examples'][$kind])) . " more (only the first " . number_format(TermsMaintenanceAPI::CHANGE_EXAMPLES) . " are listed)</div>";
+        $out .= "</li>";
     }
     return $out . "</ul>";
 }

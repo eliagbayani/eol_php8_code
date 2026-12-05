@@ -11,6 +11,10 @@ namespace php_active_record;
    - [Download Terms file from Zenodo] (Dec 4, 2026; shown when our local copy in TB_files isn't Zenodo's latest) = exactly TermsMaintenanceAPI::download_command():
        php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 1, "task": "download_only", "what": "Main:Terms file"}'
        No password: it only downloads Zenodo's latest Terms into our local copy, and uploads nothing.
+       (Dec 6, 2026) After a check, the local copy is also compared by content (our terms_1.0.tsv's md5 vs the md5 Zenodo gives).
+   - [Compare local terms to Zenodo] (Dec 6, 2026) = php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo"}'
+       Equal (same record and same md5): says so. Not equal: downloads Zenodo's latest terms_1.0.tsv and overwrites our local file (old one kept as .bak_YYYY-MM-DD).
+       No password: it only downloads from Zenodo, and uploads nothing.
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 ini_set('error_reporting', false);
@@ -53,9 +57,21 @@ function run_task($api_class, $param)
 function local_copy_note($ret)
 {   // our local Terms copy in TB_files/ (used by the pipelines) vs Zenodo's latest (Nov 29, 2026). This page compares Google Sheets with
     // Zenodo; References Maintenance [Check all datasets against Zenodo] compares our local copy with Zenodo -- this line links the two.
+    // (Dec 6, 2026) Also the content: our file's md5 vs the md5 Zenodo gives for its file, since the record ID alone (TB_files/22776577.record_id)
+    // doesn't show a file edited by hand, or a download that didn't finish.
     $local = (string) ($ret['local_record'] ?? ''); $latest = (string) ($ret['zenodo_record'] ?? '');
+    $local_md5 = (string) ($ret['local_md5'] ?? ''); $zenodo_md5 = (string) ($ret['zenodo_md5'] ?? '');
     if($latest === '') return '';
-    if($local === $latest) return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . ").</small></p>";
+    if($local === $latest) {
+        if($zenodo_md5 === '') return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . ").</small></p>";
+        if($local_md5 === $zenodo_md5) return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . "), with the same content (md5 " . h($local_md5) . ").</small></p>";
+        // same record, other content (or our file is missing): [Compare local terms to Zenodo] downloads it again and overwrites ours
+        return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) says it is Zenodo's latest version (record " . h($latest) . "), but "
+             . ($local_md5 === '' ? "our Terms file was not found" : "its content differs from Zenodo's file (md5 " . h($local_md5) . "; Zenodo's " . h($zenodo_md5) . ")") . ".</b>"
+             . " To download it again, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
+             . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::compare_command()) . "</code></div>"
+             . "<div style='margin-top:6px'>OR you can click this button: " . compare_button(true) . "</div>";
+    }
     return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) is " . ($local === '' ? "missing" : "record " . h($local)) . "; Zenodo's latest is record " . h($latest) . ".</b>"
          . " To download it, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
          . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>"
@@ -67,6 +83,12 @@ function download_button($latest)
          . "OR you can click this button: <input type='hidden' name='action' value='download_terms'><input type='hidden' name='expect' value='" . h($latest) . "'>"
          . "<input type='submit' value='Download Terms file from Zenodo'>"
          . "<span style='display:none; color:#008000; font-weight:bold'> Downloading from Zenodo. This can take a minute<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
+}
+function compare_button($inline = false)
+{   // (Dec 6, 2026) [Compare local terms to Zenodo] (action compare_local) = TermsMaintenanceAPI::compare_command(): equal -> says so; else downloads Zenodo's latest and overwrites ours
+    return "<form method='post' action='main.php' style='" . ($inline ? "display:inline" : "margin-top:6px") . "' onsubmit=\"this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';\">"
+         . "<input type='hidden' name='action' value='compare_local'><input type='submit' value='Compare local terms to Zenodo'>"
+         . "<span style='display:none; color:#008000; font-weight:bold; white-space:nowrap'> Comparing with Zenodo<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
 }
 function terms_local_record()
 {   // the Zenodo record of our local Terms copy (TB_files/22776577.record_id, written by the download), '' if none
@@ -156,6 +178,24 @@ elseif($action == 'download_terms') {
               . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>";
     $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
 }
+elseif($action == 'compare_local') {
+    // (Dec 6, 2026) [Compare local terms to Zenodo] = php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo"}' (TermsMaintenanceAPI::compare_command())
+    [$ret, $log] = run_task($api_class, array('task' => 'compare_local_to_zenodo'));
+    if($ret && $ret['equal'])
+        $out .= "<p class='good'><b>Equal:</b> our local Terms file (TB_files, used by the pipelines) is Zenodo's latest version (record " . h($ret['zenodo_record'])
+              . "), with the same content (md5 " . h($ret['zenodo_md5']) . "). Nothing was downloaded.</p>";
+    elseif($ret && $ret['downloaded']) {
+        $was = array();
+        $was[] = $ret['local_record_before'] === '' ? "no record ID" : "record " . h($ret['local_record_before']);
+        $was[] = $ret['local_md5_before'] === '' ? "no Terms file" : "md5 " . h($ret['local_md5_before']);
+        $out .= "<p class='good'><b>Not equal</b> (ours was " . implode(", ", $was) . "): <b>downloaded Zenodo's latest version</b> (record " . h($ret['zenodo_record'])
+              . ", md5 " . h($ret['zenodo_md5']) . ") and overwrote our local Terms file (TB_files, used by the pipelines)."
+              . ($ret['backup'] !== '' ? " The old one is kept as [" . h(basename($ret['backup'])) . "]." : '') . "</p>";
+    }
+    else $out .= "<p class='bad'><b>The comparison or the download didn't work.</b> Our local copy was not changed, unless the log says otherwise. See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
+              . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::compare_command()) . "</code></div>";
+    $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
+}
 elseif($action == 'upload') {
     $source = basename((string) ($_POST['source'] ?? ''));
     if(!$has_password)                                                 $out .= "<p class='bad'>Uploading is disabled: TERMS_MTCE_PASSWORD isn't set. Nothing was uploaded.</p>";
@@ -218,6 +258,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
         <small>The master TraitBank Terms file is in <a href="<?php echo h($sheet_url) ?>" target="_blank">Google Sheets</a>, edited by the data managers.<br><br>
         The button below <b>[Check Terms from Google Sheets]</b>, downloads the file from Google Sheets, builds the Terms file and runs the quality checks (QC). It never uploads anything.<br><br>
         If there are errors, download the report: each problem has its row number in the Google Sheets.<br><br>
+        The button <b>[Compare local terms to Zenodo]</b> compares our local Terms file (TB_files, used by the pipelines) with Zenodo's latest version: if they are equal, it says so; if not, it downloads Zenodo's latest and overwrites our local file (the old one is kept as a .bak).<br><br>
         <span style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap">
             <span>If there are none, you can publish the file on <a href="<?php echo h($zenodo_url) ?>" target="_blank">Zenodo</a> (Terms, concept 22776577).</span>
             <span>See also: <?php if(getenv('MY_ENV') === 'development'): // the References page runs only on the Mac for now ?><a href="../reference_maintenance/main.php">References Maintenance</a> | <?php endif; ?><a href="../full_reference_search/main.php">Full Reference Search</a>.</span></span>
@@ -229,6 +270,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
             <input type="submit" value="Check Terms from Google Sheets">
             <span style="display:none; color:#008000; font-weight:bold"> This takes about a minute. Checking<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
+        <?php echo compare_button(); ?>
     </td></tr>
     <?php if($out) echo "<tr><td>$out</td></tr>"; ?>
     <tr><td>

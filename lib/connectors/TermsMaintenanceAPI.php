@@ -45,6 +45,12 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
             return $ret; // used by applications/terms_maintenance/main.php
             // */
         }
+        elseif($task == 'compare_local_to_zenodo') {
+            // (Dec 6, 2026) our local Terms copy (TB_files) vs Zenodo's latest: equal (same record + same md5) -> nothing; else download + overwrite ("dry_run_YN": 1 = compare only)
+            $ret = self::compare_local_to_zenodo();
+            if($ret) echo "\nResult: " . json_encode($ret) . "\n";
+            return $ret; // used by applications/terms_maintenance/main.php [Compare local terms to Zenodo]
+        }
         else echo "\nERROR: Unknown task [$task]\n";
         return false;
     }
@@ -264,9 +270,11 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $warnings = array_values(array_filter($this->report, fn($x) => $x[0] == 'WARNING'));
         $ret = array('rows' => $n_rows, 'errors' => count($errors), 'warnings' => count($warnings), 'report' => null, 'uploaded' => false,
                      'identical_to_zenodo' => $zenodo && $terms_tsv && $zenodo['checksum'] === "md5:" . md5_file($terms_tsv), // our terms.tsv = Zenodo's latest file
-                     'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id()); // local: our copy in TB_files/
+                     'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id(), // local: our copy in TB_files/
+                     'zenodo_md5' => $zenodo ? preg_replace('/^md5:/', '', $zenodo['checksum']) : '', 'local_md5' => $this->local_terms_md5()); // (Dec 6, 2026) same content, not only the same record ID
         if($ret['zenodo_record'] !== '') echo "Our local copy (TB_files, used by the pipelines): " . ($ret['local_record'] === '' ? "none yet" : "record {$ret['local_record']}")
-                                           . ($ret['local_record'] === $ret['zenodo_record'] ? ", Zenodo's latest" : "; Zenodo's latest is record {$ret['zenodo_record']}: download it") . "\n";
+                                           . ($ret['local_record'] === $ret['zenodo_record'] ? ", Zenodo's latest" : "; Zenodo's latest is record {$ret['zenodo_record']}: download it")
+                                           . ($ret['local_record'] === $ret['zenodo_record'] ? self::md5_text($ret) : '') . "\n";
         $by_check = array(); foreach($this->report as $x) @$by_check["$x[0]: $x[1]"]++;
         ksort($by_check);
         echo "\nQC:\n"; if(!$by_check) echo "    no problems found\n";
@@ -292,13 +300,88 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if($up && $up['published']) {
             $this->refresh_local_copy($terms_tsv, (string) $up['record_id']);
             $ret['local_record'] = $this->local_record_id(); $ret['zenodo_record'] = (string) $up['record_id'];
+            $ret['local_md5'] = $this->local_terms_md5(); $ret['zenodo_md5'] = md5_file($terms_tsv); // what we published is Zenodo's latest file
         }
         return $ret;
     }
+    private function compare_local_to_zenodo()
+    {   /* (Dec 6, 2026) [Compare local terms to Zenodo]: our local Terms copy in TB_files/ (used by the pipelines) vs Zenodo's latest version.
+           Equal = same record ID (TB_files/22776577.record_id) and same content (our terms_1.0.tsv's md5 = the md5 Zenodo gives): nothing is downloaded.
+           Not equal: Zenodo's terms_1.0.tsv is downloaded, its md5 checked, and it overwrites our file (the old one kept as .bak_YYYY-MM-DD, refresh_local_copy()).
+           Not generate_csv_new_model.php download_only: it skips a record it already has, so it can't fix "same record, other content".
+           Never touches the Google Sheet, never uploads. Returns the result array, or false on an error. */
+        $dry_run = !empty($this->param['dry_run_YN']);
+        $concept_id = $this->main_datasets['Terms_conceptID'];
+        echo "\nComparing our local Terms copy (TB_files, used by the pipelines) with Zenodo's latest version (concept $concept_id)...\n";
+        if(!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest Terms version from Zenodo\n"; return false; }
+        $file = null;
+        foreach($latest['files'] as $f) if(basename($f['key']) == self::ZENODO_FILENAME) { $file = $f; break; }
+        if(!$file) { echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . self::ZENODO_FILENAME . "]\n"; return false; }
+        $record_id = (string) $latest['id']; $zenodo_md5 = preg_replace('/^md5:/', '', strtolower((string) $file['checksum']));
+        $ret = array('equal' => false, 'downloaded' => false, 'zenodo_record' => $record_id, 'local_record_before' => $this->local_record_id(),
+                     'zenodo_md5' => $zenodo_md5, 'local_md5_before' => $this->local_terms_md5(), 'backup' => '');
+        $ret['local_record'] = $ret['local_record_before']; $ret['local_md5'] = $ret['local_md5_before'];
+        echo "Zenodo's latest: record $record_id, [" . self::ZENODO_FILENAME . "] md5 $zenodo_md5\n";
+        echo "Our local copy:  " . ($ret['local_record'] === '' ? "no record ID" : "record {$ret['local_record']}") . ", "
+           . ($ret['local_md5'] === '' ? "no Terms file found" : "[" . $this->local_terms_file() . "] md5 {$ret['local_md5']}") . "\n";
+        if($ret['local_record'] === $record_id && $ret['local_md5'] === $zenodo_md5) {
+            $ret['equal'] = true;
+            echo "\nEqual: our local Terms file is Zenodo's latest version (record $record_id), same content. Nothing to download.\n";
+            return $ret;
+        }
+        $why = array();
+        if($ret['local_record'] !== $record_id) $why[] = $ret['local_record'] === '' ? "our record ID is missing" : "our record is {$ret['local_record']}, Zenodo's latest is $record_id";
+        if($ret['local_md5'] === '') $why[] = "our Terms file is missing";
+        elseif($ret['local_md5'] !== $zenodo_md5) $why[] = "the content differs (md5)";
+        echo "\nNot equal: " . implode("; ", $why) . ".\n";
+        if($dry_run) { echo "Dry run: nothing was downloaded.\n"; return $ret; }
+        $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
+        echo "Downloading Zenodo's [" . self::ZENODO_FILENAME . "] (record $record_id)...\n";
+        if(!$this->download_url_to_file($file['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's " . self::ZENODO_FILENAME . ". Our local copy was not changed.\n"; return false; }
+        if(($got = md5_file($tmp)) !== $zenodo_md5) { unlink($tmp); echo "ERROR: The downloaded file's md5 ($got) isn't Zenodo's ($zenodo_md5). Our local copy was not changed.\n"; return false; }
+        $ok = $this->refresh_local_copy($tmp, $record_id); unlink($tmp);
+        if(!$ok) return false;
+        $dest = $this->terms_dest(); $bak = "$dest.bak_" . date("Y-m-d");
+        $ret['backup'] = $ret['local_md5_before'] !== '' && is_file($bak) ? $bak : '';
+        $ret['local_record'] = $this->local_record_id(); $ret['local_md5'] = $this->local_terms_md5();
+        $ret['downloaded'] = $ret['local_record'] === $record_id && $ret['local_md5'] === $zenodo_md5;
+        echo $ret['downloaded'] ? "Done: our local Terms file is now Zenodo's latest version (record $record_id), same content (md5 $zenodo_md5).\n"
+                                : "ERROR: after the download, our local copy is still not Zenodo's latest (record {$ret['local_record']}, md5 {$ret['local_md5']}).\n";
+        return $ret['downloaded'] ? $ret : false;
+    }
+    protected function record_id_file()
+    {   // TB_files/22776577.record_id: the Zenodo record of our local Terms copy (protected: a test points it elsewhere)
+        return rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id";
+    }
+    protected function terms_dest()
+    {   // where our local Terms file is (or goes): TB_files/22776577_Terms/input_files/terms_1.0.tsv; '' if the folder isn't found (protected: a test points it elsewhere)
+        $local = $this->get_generic_file_path($this->main_datasets['Terms_conceptID'], 'terms');
+        return $local ? dirname($local) . "/" . self::ZENODO_FILENAME : '';
+    }
     function local_record_id()
     {   // the Zenodo version (record ID) of our local Terms copy in TB_files/ (used by the pipelines), '' if none
-        $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id";
+        $file = $this->record_id_file();
         return is_file($file) ? trim(file_get_contents($file)) : '';
+    }
+    function local_terms_file()
+    {   // (Dec 6, 2026) our local Terms file in TB_files/ (TB_files/22776577_Terms/input_files/terms_1.0.tsv), '' if not found
+        return ($f = $this->terms_dest()) !== '' && is_file($f) ? $f : '';
+    }
+    function local_terms_md5()
+    {   // (Dec 6, 2026) md5 of our local Terms file, compared with the md5 Zenodo gives for its file: the record ID alone doesn't
+        // show a file edited by hand, or a download that didn't finish. '' if the file isn't found.
+        return ($f = $this->local_terms_file()) !== '' ? md5_file($f) : '';
+    }
+    static function md5_text($ret)
+    {   // (Dec 6, 2026) for the log: does our local file have the same content (md5) as Zenodo's latest file?
+        if(($ret['zenodo_md5'] ?? '') === '') return '';
+        if(($ret['local_md5'] ?? '') === '') return ", but our local Terms file was not found: download it again";
+        return $ret['local_md5'] === $ret['zenodo_md5'] ? ", same content (md5 {$ret['local_md5']})"
+             : ", but its content differs from Zenodo's file (md5 {$ret['local_md5']}, Zenodo's {$ret['zenodo_md5']}): download it again";
+    }
+    static function compare_command()
+    {   // (Dec 6, 2026) = [Compare local terms to Zenodo]
+        return "php do_terms_mtce.php _ '{\"task\": \"compare_local_to_zenodo\"}'";
     }
     static function download_command()
     {   // refreshes our local Terms copy (TB_files) from Zenodo's latest version (22776577 = Terms); static, so the page needs no object
@@ -309,12 +392,11 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         // (TB_files/22776577_Terms/input_files/terms_1.0.tsv, the old one backed up first), and its record ID is recorded,
         // as References Maintenance does. Before, only the download command was printed, and our copy fell behind (Nov 12, 2026).
         $cmd   = self::download_command();
-        $local = $this->get_generic_file_path($this->main_datasets['Terms_conceptID'], 'terms');
-        if(!$local || $record_id === '') { echo "\nOur local copy (TB_files) was not updated" . ($local ? '' : " (not found)") . ". To refresh it:\n$cmd\n"; return false; }
-        $dest = dirname($local) . "/" . self::ZENODO_FILENAME;
+        $dest  = $this->terms_dest();
+        if($dest === '' || $record_id === '') { echo "\nOur local copy (TB_files) was not updated" . ($dest !== '' ? '' : " (not found)") . ". To refresh it:\n$cmd\n"; return false; }
         if(is_file($dest) && !copy($dest, "$dest.bak_" . date("Y-m-d"))) { echo "\nERROR: Cannot back up [$dest]: our local copy was not updated. To refresh it:\n$cmd\n"; return false; }
         if(!copy($terms_tsv, "$dest.tmp") || !rename("$dest.tmp", $dest)) { @unlink("$dest.tmp"); echo "\nERROR: Cannot write [$dest]. To refresh our local copy:\n$cmd\n"; return false; }
-        file_put_contents(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id", $record_id);
+        file_put_contents($this->record_id_file(), $record_id);
         echo "\nOur local copy (TB_files, used by the pipelines) is now record $record_id: [$dest]" . (is_file("$dest.bak_" . date("Y-m-d")) ? " (the old one: [" . basename($dest) . ".bak_" . date("Y-m-d") . "])" : '') . "\n";
         return true;
     }

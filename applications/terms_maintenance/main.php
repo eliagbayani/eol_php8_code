@@ -265,12 +265,15 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
     </small>
     </td></tr>
     <tr><td style="text-align:center">
-        <form method="post" action="main.php" onsubmit="this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';">
+        <!-- (Dec 6, 2026) the 2 buttons in one row, side by side (each one's "working" message shows next to it) -->
+        <div style="display:flex; justify-content:center; align-items:center; gap:24px; flex-wrap:wrap">
+        <form method="post" action="main.php" style="margin:0" onsubmit="this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';">
             <input type="hidden" name="action" value="check">
             <input type="submit" value="Check Terms from Google Sheets">
             <span style="display:none; color:#008000; font-weight:bold"> This takes about a minute. Checking<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
-        <?php echo compare_button(); ?>
+        <?php echo compare_button(true); ?>
+        </div>
     </td></tr>
     <?php if($out) echo "<tr><td>$out</td></tr>"; ?>
     <tr><td>

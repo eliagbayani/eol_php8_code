@@ -13,6 +13,7 @@ namespace php_active_record;
        No password: it only downloads Zenodo's latest Terms into our local copy, and uploads nothing.
        (Dec 6, 2026) After a check, the local copy is also compared by content (our terms_1.0.tsv's md5 vs the md5 Zenodo gives).
    - [Compare local terms to Zenodo] (Dec 6, 2026) = php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo"}'
+       Next to [Check ...] only in development (the Mac, MY_ENV); everywhere, it is offered after a check when our copy's content differs from Zenodo's.
        Equal (same record and same md5): says so. Not equal: downloads Zenodo's latest terms_1.0.tsv and overwrites our local file (old one kept as .bak_YYYY-MM-DD).
        No password: it only downloads from Zenodo, and uploads nothing.
 */
@@ -31,6 +32,8 @@ $report_re   = '/^Terms_file_errors_\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.tsv$/';
 $sheet_re    = '/^terms_googlesheet_\d{8}_\d{6}\.tsv$/';
 $api_class   = defined('TERMS_MTCE_TEST_CLASS') ? TERMS_MTCE_TEST_CLASS : __NAMESPACE__ . '\TermsMaintenanceAPI'; // tests only: a stand-in that never uploads
 $has_password = defined('TERMS_MTCE_PASSWORD') && TERMS_MTCE_PASSWORD !== '';
+$is_dev = getenv('MY_ENV') === 'development'; // (Dec 6, 2026) the top [Compare local terms to Zenodo] shows only here (the Mac): on eol-archive, an upload already
+    // refreshes the local copy (refresh_local_copy()). After a check, the offer to compare/download when our copy isn't Zenodo's latest shows everywhere.
 
 // [Download]: only an error report in Terms_maintenance/, nothing else
 if(isset($_GET['download'])) {
@@ -258,7 +261,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
         <small>The master TraitBank Terms file is in <a href="<?php echo h($sheet_url) ?>" target="_blank">Google Sheets</a>, edited by the data managers.<br><br>
         The button below <b>[Check Terms from Google Sheets]</b>, downloads the file from Google Sheets, builds the Terms file and runs the quality checks (QC). It never uploads anything.<br><br>
         If there are errors, download the report: each problem has its row number in the Google Sheets.<br><br>
-        The button <b>[Compare local terms to Zenodo]</b> compares our local Terms file (TB_files, used by the pipelines) with Zenodo's latest version: if they are equal, it says so; if not, it downloads Zenodo's latest and overwrites our local file (the old one is kept as a .bak).<br><br>
+        <?php if($is_dev): ?>The button <b>[Compare local terms to Zenodo]</b> compares our local Terms file (TB_files, used by the pipelines) with Zenodo's latest version: if they are equal, it says so; if not, it downloads Zenodo's latest and overwrites our local file (the old one is kept as a .bak).<br><br><?php endif; ?>
         <span style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap">
             <span>If there are none, you can publish the file on <a href="<?php echo h($zenodo_url) ?>" target="_blank">Zenodo</a> (Terms, concept 22776577).</span>
             <span>See also: <?php if(getenv('MY_ENV') === 'development'): // the References page runs only on the Mac for now ?><a href="../reference_maintenance/main.php">References Maintenance</a> | <?php endif; ?><a href="../full_reference_search/main.php">Full Reference Search</a>.</span></span>
@@ -272,7 +275,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
             <input type="submit" value="Check Terms from Google Sheets">
             <span style="display:none; color:#008000; font-weight:bold"> This takes about a minute. Checking<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
-        <?php echo compare_button(true); ?>
+        <?php if($is_dev) echo compare_button(true); // (Dec 6, 2026) development (the Mac) only: see $is_dev ?>
         </div>
     </td></tr>
     <?php if($out) echo "<tr><td>$out</td></tr>"; ?>

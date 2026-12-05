@@ -298,6 +298,8 @@ class AnalyzeMoF_API
         echo "\n$u\n"; $this->debug['References: identifier replaced by DOI_URL'][$u] = '';
         echo "\nReferences: looking up their DOIs with Full Reference Search.\n" . FullReferenceSearchAPI::estimate_text($estimate) . "\n";
         $this->debug['References: identifier replaced by DOI_URL'][FullReferenceSearchAPI::estimate_text($estimate)] = '';
+        self::progress_modulo($meta->file_uri); // counts reference.tab's lines (cached)
+        $this->ref_modulo = ($this->line_counts[$meta->file_uri] >= 100000) ? 1000 : 100; // (Dec 5, 2026) "references: N done" every 1,000 for a reference.tab of 100,000 rows or more, else every 100
         self::process_table($meta, 'collect_ref', 'reference');
         fclose($this->ref_tsv);
         $frs_report = $this->frs->report_close("reference.tab of " . $this->resource_id . " (analyze_MoF)");
@@ -351,7 +353,7 @@ class AnalyzeMoF_API
         @$this->ref_counts[$status]++;
         $clean = fn($s) => str_replace(array("\t", "\r", "\n"), ' ', (string) $s);
         fwrite($this->ref_tsv, implode("\t", array_map($clean, array($id, $status, $this->ref_map[$id] ?? '', self::new_ref_id($id), $full))) . "\n");
-        if($this->ref_done % 100 == 0) { fflush($this->ref_tsv); echo "\n  references: " . number_format($this->ref_done) . " done, " . number_format(count($this->ref_map)) . " with a DOI"; }
+        if($this->ref_done % ($this->ref_modulo ?? 100) == 0) { fflush($this->ref_tsv); echo "\n  references: " . number_format($this->ref_done) . " done, " . number_format(count($this->ref_map)) . " with a DOI"; }
     }
     private function rank_reference($url, $id, $full, $r)
     {   // MERGE: of the references with the same DOI_URL, the one to keep (see "References" at the top): the highest key wins; on a tie, the first one

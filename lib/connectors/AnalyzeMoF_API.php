@@ -97,7 +97,8 @@ found by Full Reference Search (FullReferenceSearchAPI::find_DOI(), the same cod
   - Tables analyze_MoF.php leaves out of the output (media, agent, vernacular) don't count as using a reference (Nov 27, 2026).
 
 Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with these sections (only those that occur):
-  Undefined mValue                                    - value URIs not in the terms list (rules 1-3)
+  Undefined mValue                                    - value URIs not in the terms list (rules 1-3). (Dec 6, 2026) a value URI that is a
+                                                        `measurement` term is no longer deleted: the row is kept, with a warning (see below)
   Undefined mType                                     - trait types not in the terms list (rule 1)
   mType is an EOL value term, not a measurement term  - trait types that are value terms (rule 1)
   Undefined mType of a context/child row              - (rules 2-3)
@@ -112,6 +113,9 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
 Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_[date].tsv (only if any): table, measurementID or
   associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
+Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (only if any), same columns
+  with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term.
+  Debug report section: "Rows kept with a warning (MoF), by warning".
 
 Passes:
   Pass 0 ('collect_occ') - reads the occurrenceIDs of the occurrence table (for rule 8).
@@ -172,6 +176,7 @@ class AnalyzeMoF_API
         // --------------------- 1st pass: find the records with undefined terms (see rules at the top of this file)
         $this->del_mID = array();       // measurementIDs to delete (their descendants are deleted too)
         $this->problem_rows = array(); $this->deleted_fh = null; $this->deleted_file = ''; $this->deleted_counts = array(); // (Nov 30, 2026) deleted-rows report
+        $this->warning_fh = null; $this->warning_file = ''; $this->warning_counts = array(); // (Dec 6, 2026) rows kept with a warning
         $this->flag_oID = array();      // occurrenceIDs that lost a record; deleted in 2nd pass only if no kept MoF or kept association uses them
         $this->used_oID = array();      // occurrenceIDs used by a kept MoF or kept association (filled in 2nd pass); all others are orphans
         $this->orphans = array('lost all its records' => 0, 'already orphaned in the source' => 0);
@@ -261,6 +266,14 @@ class AnalyzeMoF_API
             foreach($this->deleted_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows deleted (MoF and associations), by reason']["$why  (rows: " . number_format($rows) . ")"] = ''; }
         }
         else echo "\nRows deleted: [0]";
+        if($this->warning_fh) { // (Dec 6, 2026) rows kept with a warning
+            fclose($this->warning_fh); $this->warning_fh = null;
+            $n = array_sum($this->warning_counts); arsort($this->warning_counts);
+            echo "\nRows kept with a warning: [" . number_format($n) . "], every one with its warning: [{$this->warning_file}]";
+            $this->debug['Rows kept with a warning (MoF), by warning']["total: " . number_format($n) . "; every row: " . basename($this->warning_file) . " in neo4j_analyzed/"] = '';
+            foreach($this->warning_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows kept with a warning (MoF), by warning']["$why  (rows: " . number_format($rows) . ")"] = ''; }
+        }
+        else echo "\nRows kept with a warning: [0]";
         foreach($this->blanked as $class_field => $uris) {
             $n = array_sum($uris);
             echo "\nBlanked [$class_field]: [$n] values, [".count($uris)."] distinct URIs";
@@ -424,7 +437,8 @@ class AnalyzeMoF_API
         $ret = array();
         $mValue = (string) @$rec['measurementValue']; // (string): a column the MoF doesn't have is null (PHP 8.1+ deprecation in substr/strtolower)
         $mType = (string) @$rec['measurementType'];
-        if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue])) $ret['Undefined mValue'] = $mValue;
+        // (Dec 6, 2026) a value URI that is a `measurement` term is kept (reported in the warning file, mof_warnings()), not deleted
+        if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue]) && !isset($this->eol_term_measurements[$mValue])) $ret['Undefined mValue'] = $mValue;
         if(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
             if(!isset($this->eol_term_measurements[$mType])) {
                 if(isset($this->eol_term_values[$mType])) $ret['mType is an EOL value term, not a measurement term'] = $mType; // misused, not undefined
@@ -470,6 +484,27 @@ class AnalyzeMoF_API
         }
         $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
         fwrite($this->deleted_fh, implode("\t", array_map($clean, array_merge($row, array($why)))) . "\n");
+    }
+    private function mof_warnings($rec)
+    {   // (Dec 6, 2026) a kept MoF row worth a warning: its measurementValue is a `measurement` term, not a `value` term
+        $mValue = (string) @$rec['measurementValue'];
+        if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue]) && isset($this->eol_term_measurements[$mValue]))
+            return array('mValue is an EOL measurement term, not a value term' => $mValue);
+        return array();
+    }
+    private function log_warning_row($rec, $warnings)
+    {   // (Dec 6, 2026) a MoF row kept with a warning -> neo4j_analyzed/[resource_id]_warning_rows_[date].tsv, like log_deleted_row()
+        $why = array(); foreach($warnings as $k => $uri) $why[] = "$k: $uri";
+        $why = implode('; ', $why);
+        @$this->warning_counts[$why]++;
+        if(!$this->warning_fh) {
+            $this->warning_file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_warning_rows_" . date("Y-m-d") . ".tsv";
+            $this->warning_fh = fopen($this->warning_file, 'w');
+            fwrite($this->warning_fh, implode("\t", array('table', 'measurementID', 'occurrenceID', 'measurementType', 'measurementValue', 'parentMeasurementID', 'warning')) . "\n");
+        }
+        $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
+        $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
+        fwrite($this->warning_fh, implode("\t", array_map($clean, $row)) . "\n");
     }
     private function assoc_kept($rec)
     {   return !self::is_undefined_aType(@$rec['associationType']); } // rule 4
@@ -607,6 +642,7 @@ class AnalyzeMoF_API
                     // without measurementID are covered too).
                     // Skip the row that has an undefined term, and rows whose parent/ancestor measurement was deleted (rules 1-3); mof_kept().
                     if(!self::mof_kept($rec)) { self::log_deleted_row('mof', $rec); continue; } // (Nov 30, 2026) every deleted row, with its reason
+                    if($w = self::mof_warnings($rec)) self::log_warning_row($rec, $w); // (Dec 6, 2026) kept, with a warning
                     // MoF is kept: its occurrence must be kept too.
                     if($oID) $this->used_oID[$oID] = '';
                 }

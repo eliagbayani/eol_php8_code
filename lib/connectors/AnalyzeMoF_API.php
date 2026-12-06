@@ -100,9 +100,9 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   Undefined mValue                                    - value URIs not in the terms list (rules 1-3). (Dec 6, 2026) a value URI that is a
                                                         `measurement` term is no longer deleted: the row is kept, with a warning (see below)
   Undefined mType                                     - trait types not in the terms list (rule 1)
-  mType is an EOL value term, not a measurement term  - trait types that are value terms (rule 1)
   Undefined mType of a context/child row              - (rules 2-3)
-  mType of a context/child row is an EOL value term, not a measurement or metadata term  - (rules 2-3)
+  (Dec 7, 2026) A value term as mType ("mType is an EOL value term, not a measurement term"; "mType of a context/child row is an EOL value term,
+  not a measurement or metadata term") is no longer deleted: the row is kept, with a warning (see below)
   Undefined aType                                     - association types not in the terms list (rule 4)
   Orphaned occurrences in the source (deleted)        - count (rule 6)
   Blanked [extension].[field] (URI not in EOL values) - each blanked URI with its number of records (rule 7)
@@ -117,6 +117,7 @@ Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_
   with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
   (Dec 5, 2026, associations spec E) a measurementType that is an `association` term with a `value` term in measurementValue, e.g. "have host: vertebrates":
   kept as a regular trait. With an empty or non-value measurementValue it is deleted ("mType is an EOL association term, but measurementValue is not a value term").
+  (Dec 7, 2026) a measurementType that is a `value` term, on a trait row or a context/child row (e.g. Body Type's https://www.wikidata.org/entity/Q13415392).
   Debug report section: "Rows kept with a warning (MoF), by warning".
 
 Passes:
@@ -445,16 +446,13 @@ class AnalyzeMoF_API
             if(!isset($this->eol_term_values[$mValue])) $ret['mType is an EOL association term, but measurementValue is not a value term'] = $mType;
         }
         elseif(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
-            if(!isset($this->eol_term_measurements[$mType])) {
-                if(isset($this->eol_term_values[$mType])) $ret['mType is an EOL value term, not a measurement term'] = $mType; // misused, not undefined
-                else                                      $ret['Undefined mType'] = $mType;
-            }
+            // (Dec 7, 2026) a value term as mType is kept, with a warning (mof_warnings()), not deleted
+            if(!isset($this->eol_term_measurements[$mType]) && !isset($this->eol_term_values[$mType])) $ret['Undefined mType'] = $mType;
         }
         else {                                                      // context or child row: mType must be a measurement or metadata term
-            if(!isset($this->eol_term_measurements[$mType]) && !isset($this->eol_term_metadata[$mType])) {
-                if(isset($this->eol_term_values[$mType])) $ret['mType of a context/child row is an EOL value term, not a measurement or metadata term'] = $mType;
-                else                                      $ret['Undefined mType of a context/child row'] = $mType;
-            }
+            // (Dec 7, 2026) a value term as mType is kept, with a warning (mof_warnings()), not deleted
+            if(!isset($this->eol_term_measurements[$mType]) && !isset($this->eol_term_metadata[$mType]) && !isset($this->eol_term_values[$mType]))
+                $ret['Undefined mType of a context/child row'] = $mType;
         }
         return $ret;
     }
@@ -498,8 +496,17 @@ class AnalyzeMoF_API
             $ret['mValue is an EOL measurement term, not a value term'] = $mValue;
         // (Dec 5, 2026, spec E) an association term as mType, with a value term in mValue (e.g. "have host: vertebrates"): kept as a regular trait
         $mType = (string) @$rec['measurementType'];
-        if(isset($this->eol_term_associations[$mType]) && isset($this->eol_term_values[$mValue]))
-            $ret['mType is an EOL association term; kept as a regular trait (value term in measurementValue)'] = $mType;
+        if(isset($this->eol_term_associations[$mType])) {
+            if(isset($this->eol_term_values[$mValue]))
+                $ret['mType is an EOL association term; kept as a regular trait (value term in measurementValue)'] = $mType;
+        }
+        // (Dec 7, 2026) a value term as mType (e.g. Body Type's https://www.wikidata.org/entity/Q13415392): kept, was deleted
+        elseif(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {
+            if(!isset($this->eol_term_measurements[$mType]) && isset($this->eol_term_values[$mType]))
+                $ret['mType is an EOL value term, not a measurement term'] = $mType;
+        }
+        elseif(!isset($this->eol_term_measurements[$mType]) && !isset($this->eol_term_metadata[$mType]) && isset($this->eol_term_values[$mType]))
+            $ret['mType of a context/child row is an EOL value term, not a measurement or metadata term'] = $mType;
         return $ret;
     }
     private function log_warning_row($rec, $warnings)

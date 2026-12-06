@@ -1425,7 +1425,8 @@ class ZenodoTraitBankAPI
     }
     function small_field($uri)
     {
-        $uri = str_replace("TaxonID", "taxonID", $uri);
+        // (Dec 5, 2026) only a whole column name TaxonID (or a URI ending in /TaxonID, #TaxonID, :TaxonID): was any "TaxonID", which made targetTaxonID 'targettaxonID'
+        $uri = preg_replace('~(^|[/#:])TaxonID(\s*)$~', '$1taxonID$2', (string) $uri); // (\s*): the last column may end in \r or \n
         $uri = str_replace("tb:taxonKey", "taxonKey", $uri);
         $uri = str_replace("tb:tbKey", "taxonKey", $uri);
         $uri = str_replace("tb:taxonMap", "taxonMap", $uri);

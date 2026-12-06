@@ -25,7 +25,8 @@ $GLOBALS['taxon_columns'] = array('taxonID', 'TaxonID', 'canonicalName', 'scient
 $GLOBALS['trait_columns'] = array('measurementID', 'taxonID', 'TaxonID', 'scientificName', 'taxonKey', 'infer', 'exclude', 'measurementType',
     'measurementValue', 'measurementRemarks', 'measurementUnit', 'statisticalMethod', 'lifeStage', 'sex', 'bodyPart', 'SampleSize',
     'verbatimScientificName', 'Standard_Deviation', // Standard_Deviation: http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl#Standard_Deviation
-    'source', 'referenceID', 'contributor');
+    'source', 'referenceID', 'contributor',
+    'targetTaxonID', 'targetScientificName', 'targetTaxonKey'); // (Dec 5, 2026) association rows (from association.tab): the target taxon
 
 use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
@@ -114,6 +115,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     const MOF_NOT_CARRIED = array('occurrenceID', 'measurementOfTaxon', 'parentMeasurementID'); // MoF columns not written to Traits.tsv
     const TRAITS_FIRST    = array('measurementID', 'taxonID', 'scientificName', 'taxonKey');      // Traits.tsv: first columns
     const TRAITS_LAST     = array('source', 'referenceID');                                       // Traits.tsv: last columns, as in the Zenodo TraitBank datasets
+    // (Dec 5, 2026) association rows (association.tab -> Traits.tsv, specs A-E in ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): the target taxon,
+    // right after measurementType. All 3 must be filled, or the row isn't written (it goes to [name]_convert_associations_not_written_[date].tsv).
+    const TARGET_COLUMNS  = array('targetTaxonID', 'targetScientificName', 'targetTaxonKey');
+    const ASSOC_NOT_CARRIED = array('associationID', 'occurrenceID', 'associationType', 'targetOccurrenceID'); // become measurementID, taxonID, measurementType, the target columns
     // (Nov 27, 2026) contributors are Sources (Data Managers' plan): a contributor ID that is a real, unique person ID (FullReferenceSearchAPI::is_person_id():
     // an ORCID, a FishBase collaborator page or a WoRMS person page) goes into referenceID, and into Sources.tsv with the person's name as
     // its citation (Nov 28, 2026: the master sources.tsv is not changed here, only compared). Any other contributor ID is left out (not carried forward), e.g. a made-up EOL URI or a hash. There is no contributor column any more.
@@ -179,9 +184,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $mof_meta   = @$tables['http://rs.tdwg.org/dwc/terms/measurementorfact'][0];
         $occ_meta   = @$tables['http://rs.tdwg.org/dwc/terms/occurrence'][0];
         $ref_meta   = @$tables['http://eol.org/schema/reference/reference'][0];
+        $assoc_meta = @$tables['http://eol.org/schema/association'][0]; // (Dec 5, 2026) association rows -> Traits.tsv
         if(!$taxon_meta) self::conv_exit("The DwCA has no taxon table.");
-        if(!$mof_meta)   self::conv_exit("The DwCA has no MoF (measurement or fact) table.");
-        if(!$occ_meta)   self::conv_exit("The DwCA has no occurrence table: it's needed to link each MoF row to its taxon (occurrenceID -> taxonID).");
+        if(!$mof_meta && !$assoc_meta) self::conv_exit("The DwCA has no MoF (measurement or fact) table and no association table.");
+        if(!$occ_meta)   self::conv_exit("The DwCA has no occurrence table: it's needed to link each MoF and association row to its taxon (occurrenceID -> taxonID).");
+        $this->conv_out_root = $out_root; $this->conv_name = $name; // (Dec 5, 2026) for the associations-not-written report
         self::conv_input_row_counts($tables);
 
         // a fresh output folder each run
@@ -190,8 +197,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
 
         $taxa     = self::conv_write_taxon($taxon_meta, $this->conv_out_dir . "input_files/Taxon.tsv");
         $occ      = self::conv_read_occurrences($occ_meta);
-        $children = self::conv_collect_child_metadata($mof_meta);
-        self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/Traits.tsv", $taxa, $occ, $children);
+        $this->conv_child_columns = array(); $this->conv_child_total = 0;
+        $children = $mof_meta ? self::conv_collect_child_metadata($mof_meta) : array();
+        self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/Traits.tsv", $taxa, $occ, $children, $assoc_meta);
         $names = self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
         self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/Sources.tsv", $names);
         self::conv_compare_contributors_with_master($names, $name);
@@ -215,7 +223,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   // rows per file in the legacy DwCA (header and blank lines not counted), and what the conversion does with each file
         $use = array('http://rs.tdwg.org/dwc/terms/taxon'             => 'Taxon.tsv',
                      'http://rs.tdwg.org/dwc/terms/measurementorfact' => 'Traits.tsv',
-                     'http://rs.tdwg.org/dwc/terms/occurrence'        => 'links MoF rows to their taxa; extra columns go to Traits.tsv',
+                     'http://rs.tdwg.org/dwc/terms/occurrence'        => 'links MoF and association rows to their taxa; extra columns go to Traits.tsv',
+                     'http://eol.org/schema/association'              => 'Traits.tsv (association rows, with targetTaxonID / targetScientificName / targetTaxonKey)',
                      'http://eol.org/schema/reference/reference'      => 'Sources.tsv (only the references Traits.tsv uses)',
                      'http://eol.org/schema/agent/agent'              => 'only the names of contributors kept (term_homepage -> term_name), if the Terms master has none');
         $topic = "Rows in the legacy DwCA (input)";
@@ -401,17 +410,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return implode(' || ', $keep);
     }
     private function conv_read_occurrences($meta)
-    {   // occurrenceID => array('taxonID' => ..., 'meta' => array(column => value)); 'meta' = any other non-blank column, e.g. sex, lifeStage
+    {   // occurrenceID => taxonID. (Dec 5, 2026) a plain string, to fit GloBI's 13 million occurrences in memory; any other non-blank
+        // column (e.g. sex, lifeStage) goes to $this->conv_occ_meta[occurrenceID] = array(column => value), only for the rows that have one
         $where = "Occurrence table [" . basename($meta->file_uri) . "]";
         $cols = array_values(self::conv_table_columns($meta));
         foreach(array('occurrenceID', 'taxonID') as $c) if(!in_array($c, $cols)) self::conv_exit("$where has no [$c] column.");
         $extra = array_values(array_diff($cols, array('occurrenceID', 'taxonID')));
-        $occ = array(); $n = 0;
+        $occ = array(); $n = 0; $this->conv_occ_meta = array();
         foreach(self::conv_table_rows($meta) as list($line, $rec)) {
             $n++;
             $m = array();
             foreach($extra as $c) if($rec[$c] !== '') $m[$c] = $rec[$c];
-            $occ[$rec['occurrenceID']] = array('taxonID' => $rec['taxonID'], 'meta' => $m);
+            $occ[$rec['occurrenceID']] = $rec['taxonID'];
+            if($m) $this->conv_occ_meta[$rec['occurrenceID']] = $m;
         }
         $this->conv_occ_columns = $extra;
         $msg = "Occurrence rows: " . number_format($n) . "; " . ($extra ? "columns added to Traits.tsv: " . implode(", ", $extra) : "only occurrenceID and taxonID, used only to link MoF rows to their taxa");
@@ -470,56 +481,55 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $parts = preg_split('/[;|]/', $str);
         return self::conv_merge_values('', str_replace("\x01", ';', $parts));
     }
-    private function conv_write_traits($meta, $file, $taxa, $occ, $children)
-    {   // MoF pass 2: every row without a parentMeasurementID -> a Traits.tsv row
-        $mof_cols = array_values(array_diff(self::conv_table_columns($meta), self::MOF_NOT_CARRIED));
+    private function conv_write_traits($meta, $file, $taxa, $occ, $children, $assoc_meta = null)
+    {   // MoF pass 2: every row without a parentMeasurementID -> a Traits.tsv row.
+        // (Dec 5, 2026) then every association.tab row -> a Traits.tsv row with the target taxon (TARGET_COLUMNS); $meta (MoF) may be null, e.g. GloBI
+        $mof_cols = $meta ? array_values(array_diff(self::conv_table_columns($meta), self::MOF_NOT_CARRIED)) : array();
+        $assoc_cols = $assoc_meta ? array_values(array_diff(self::conv_table_columns($assoc_meta), self::ASSOC_NOT_CARRIED)) : array();
         $meta_cols = array_values(array_diff(array_merge($this->conv_child_columns, $this->conv_occ_columns), $mof_cols, self::TRAITS_FIRST, self::MOF_NOT_CARRIED));
-        $all = array_values(array_unique(array_merge($mof_cols, $meta_cols)));
+        $all = array_values(array_unique(array_merge($mof_cols, $meta_cols, $assoc_cols)));
+        if($assoc_meta) foreach(array('measurementType', 'measurementValue') as $c) if(!in_array($c, $all)) $all[] = $c; // an association table alone (GloBI)
         $has_contributor = in_array('contributor', $all); // (Nov 27, 2026) no contributor column: kept IDs go to referenceID (see MADE_UP_EOL_URI)
         $all = array_values(array_diff($all, array('contributor')));
         if($has_contributor && !in_array('referenceID', $all)) $all[] = 'referenceID';
-        $head = array_merge(self::TRAITS_FIRST, array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST)), array_values(array_intersect(self::TRAITS_LAST, $all)));
+        $middle = array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST, self::TARGET_COLUMNS));
+        if($assoc_meta) { // the target columns right after measurementType
+            $pos = array_search('measurementType', $middle);
+            array_splice($middle, $pos === false ? 0 : $pos + 1, 0, self::TARGET_COLUMNS);
+        }
+        $head = array_merge(self::TRAITS_FIRST, $middle, array_values(array_intersect(self::TRAITS_LAST, $all)));
+        $this->conv_has_contributor = $has_contributor; $this->conv_ref_changed = 0;
 
         $f = Functions::file_open($file, "w");
         fwrite($f, implode("\t", $head) . "\n");
         self::conv_report_new_columns('Traits.tsv', $head, $GLOBALS['trait_columns']);
-        $written = 0; $context = 0; $ref_changed = 0; $used = array(); $taxa_with_traits = array();
+        $written = 0; $context = 0; $used = array(); $taxa_with_traits = array();
         $skip = array('no occurrence' => 0, 'no taxon' => 0);
-        foreach(self::conv_table_rows($meta) as list($line, $rec)) {
+        foreach($meta ? self::conv_table_rows($meta) : array() as list($line, $rec)) {
             if((string) @$rec['parentMeasurementID'] !== '') continue; // child rows are columns of their parent
             $mID = $rec['measurementID'];
-            if(!($o = @$occ[$rec['occurrenceID']])) {
+            $oID = $rec['occurrenceID'];
+            if(!isset($occ[$oID])) {
                 $skip['no occurrence']++;
-                $this->conv_debug["Traits left out: occurrenceID not in the occurrence table"][$rec['occurrenceID']] = '';
+                $this->conv_debug["Traits left out: occurrenceID not in the occurrence table"][$oID] = '';
                 continue;
             }
-            if(!($t = @$taxa[$o['taxonID']])) {
+            $taxonID = $occ[$oID];
+            if(!($t = @$taxa[$taxonID])) {
                 $skip['no taxon']++;
-                $this->conv_debug["Traits left out: the occurrence's taxonID not in the taxon table"][$o['taxonID']] = '';
+                $this->conv_debug["Traits left out: the occurrence's taxonID not in the taxon table"][$taxonID] = '';
                 continue;
             }
             if(strtolower((string) @$rec['measurementOfTaxon']) != 'true') $context++;
-            $rec['taxonID'] = $o['taxonID']; $rec['scientificName'] = $t[0]; $rec['taxonKey'] = $t[1];
+            $rec['taxonID'] = $taxonID; $rec['scientificName'] = $t[0]; $rec['taxonKey'] = $t[1];
             foreach(@$children[$mID] ?: array() as $col => $vals) $rec[$col] = self::conv_merge_values((string) @$rec[$col], $vals);
-            foreach($o['meta'] as $col => $val) if(in_array($col, $head)) $rec[$col] = self::conv_merge_values((string) @$rec[$col], array($val));
-            if(isset($rec['referenceID']) && $rec['referenceID'] !== '') {
-                $new = self::conv_reference_ids($rec['referenceID']);
-                if($new !== $rec['referenceID']) { $ref_changed++; $rec['referenceID'] = $new; }
-                foreach(explode('|', $rec['referenceID']) as $id) if($id !== '') $this->conv_ref_used[$id] = '';
-            }
-            self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into Sources.tsv
-            foreach(explode('|', (string) @$rec['source']) as $s) if(($s = trim($s)) !== '') $this->conv_mof_src[$s] = ''; // (Dec 1, 2026) "|" only: a ";" may be part of a URL
-            if($has_contributor && (string) @$rec['contributor'] !== '') { // after the referenceIDs: a contributor ID kept is added to them
-                $kept = self::conv_sort_contributors($rec['contributor']);
-                if($kept) $rec['referenceID'] = self::conv_merge_values((string) @$rec['referenceID'], $kept);
-            }
-            $out = array();
-            foreach($head as $c) $out[] = (string) @$rec[$c];
-            fwrite($f, implode("\t", $out) . "\n");
+            foreach(@$this->conv_occ_meta[$oID] ?: array() as $col => $val) if(in_array($col, $head)) $rec[$col] = self::conv_merge_values((string) @$rec[$col], array($val));
+            self::conv_finish_row($f, $rec, $head);
             $used[$mID] = '';
-            $taxa_with_traits[$o['taxonID']] = '';
+            $taxa_with_traits[$taxonID] = '';
             $written++;
         }
+        $assoc = $assoc_meta ? self::conv_write_association_rows($f, $assoc_meta, $taxa, $occ, $head, $taxa_with_traits) : null;
         fclose($f);
 
         // child rows whose top-level parent wasn't written
@@ -530,16 +540,96 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $merged = array();
         foreach($children as $top => $cols) if(isset($used[$top])) foreach($cols as $col => $vals) @$merged[$col] += count($vals);
 
-        $lines = array("Traits.tsv rows: " . number_format($written) . " (MoF rows without a parentMeasurementID)",
-                       "Taxa with traits: " . number_format(count($taxa_with_traits)) . " (of " . number_format(count($taxa)) . " in Taxon.tsv)",
+        $lines = array("Traits.tsv rows: " . number_format($written + ($assoc ? $assoc['written'] : 0)) . " (MoF rows without a parentMeasurementID: " . number_format($written)
+                           . "; association rows: " . number_format($assoc ? $assoc['written'] : 0) . ")",
+                       "Taxa with traits: " . number_format(count($taxa_with_traits)) . " (of " . number_format(count($taxa)) . " in Taxon.tsv; association rows count their source taxon)",
                        "Child MoF rows: " . number_format($this->conv_child_total) . ($merged ? "; added to their parent trait as columns: " . implode(", ", array_map(fn($c, $n) => "$c " . number_format($n), array_keys($merged), $merged)) : ''),
                        "Context rows (no parentMeasurementID, measurementOfTaxon not true), written as trait rows: " . number_format($context),
                        "Traits left out: occurrenceID not in the occurrence table: " . number_format($skip['no occurrence']) . "; taxonID not in the taxon table: " . number_format($skip['no taxon']),
-                       "referenceID: ';' changed to '|' in " . number_format($ref_changed) . " rows",
+                       "referenceID: ';' changed to '|' in " . number_format($this->conv_ref_changed) . " rows",
                        "Traits.tsv columns: " . implode(", ", $head));
+        if($assoc) {
+            $lines[] = "Association rows (association.tab): read " . number_format($assoc['read']) . ", written " . number_format($assoc['written']) . ", not written " . number_format($assoc['not written'])
+                     . ($assoc['not written'] ? " (every one with its reason: " . basename($assoc['file']) . ")" : '');
+            foreach($assoc['reasons'] as $why => $n) $lines[] = "  Association rows not written: $why: " . number_format($n);
+            if($assoc['target taxa']) $lines[] = "Target taxa of the association rows: " . number_format($assoc['target taxa']) . " distinct, each a row in Taxon.tsv";
+        }
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         if($has_contributor) self::conv_report_contributors();
         echo "\n";
+    }
+    private function conv_finish_row($f, $rec, $head)
+    {   // (Dec 5, 2026, from conv_write_traits) the last steps of a Traits.tsv row, MoF or association: referenceIDs, sources, contributors; then written
+        if(isset($rec['referenceID']) && $rec['referenceID'] !== '') {
+            $new = self::conv_reference_ids($rec['referenceID']);
+            if($new !== $rec['referenceID']) { $this->conv_ref_changed++; $rec['referenceID'] = $new; }
+            foreach(explode('|', $rec['referenceID']) as $id) if($id !== '') $this->conv_ref_used[$id] = '';
+        }
+        self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into Sources.tsv
+        foreach(explode('|', (string) @$rec['source']) as $s) if(($s = trim($s)) !== '') $this->conv_mof_src[$s] = ''; // (Dec 1, 2026) "|" only: a ";" may be part of a URL
+        if($this->conv_has_contributor && (string) @$rec['contributor'] !== '') { // after the referenceIDs: a contributor ID kept is added to them
+            $kept = self::conv_sort_contributors($rec['contributor']);
+            if($kept) $rec['referenceID'] = self::conv_merge_values((string) @$rec['referenceID'], $kept);
+        }
+        $out = array();
+        foreach($head as $c) $out[] = (string) @$rec[$c];
+        fwrite($f, implode("\t", $out) . "\n");
+    }
+    private function conv_write_association_rows($f, $meta, $taxa, $occ, $head, &$taxa_with_traits)
+    {   // (Dec 5, 2026) association.tab -> Traits.tsv rows (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md):
+        //   measurementID = associationID; measurementType = associationType; taxonID, scientificName, taxonKey = the source taxon;
+        //   targetTaxonID, targetScientificName, targetTaxonKey = the target taxon (targetOccurrenceID -> occurrence -> taxon); measurementValue blank.
+        // A row whose source or target can't give all 3 is not written: it goes to [name]_convert_associations_not_written_[date].tsv, with its reason.
+        $where = "Association table [" . basename($meta->file_uri) . "]";
+        $cols = array_values(self::conv_table_columns($meta));
+        foreach(array('associationID', 'occurrenceID', 'associationType', 'targetOccurrenceID') as $c) if(!in_array($c, $cols)) self::conv_exit("$where has no [$c] column.");
+        $ret = array('read' => 0, 'written' => 0, 'not written' => 0, 'reasons' => array(), 'target taxa' => 0,
+                     'file' => "{$this->conv_out_root}/{$this->conv_name}_convert_associations_not_written_" . date('Y-m-d') . ".tsv");
+        if(is_file($ret['file'])) unlink($ret['file']); // a fresh report each run (only written if a row is left out)
+        $report = null; $targets = array();
+        foreach(self::conv_table_rows($meta) as list($line, $rec)) {
+            $ret['read']++;
+            $why = array();
+            $s = self::conv_association_taxon($rec['occurrenceID'], $occ, $taxa, 'source', $why);
+            $t = self::conv_association_taxon($rec['targetOccurrenceID'], $occ, $taxa, 'target', $why);
+            if($why) {
+                $why = implode('; ', $why);
+                $ret['not written']++; @$ret['reasons'][$why]++;
+                if(!$report) {
+                    $report = Functions::file_open($ret['file'], "w");
+                    fwrite($report, "associationID\toccurrenceID\ttargetOccurrenceID\tassociationType\treason\n");
+                }
+                $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
+                fwrite($report, implode("\t", array_map($clean, array($rec['associationID'], $rec['occurrenceID'], $rec['targetOccurrenceID'], $rec['associationType'], $why))) . "\n");
+                continue;
+            }
+            $row = $rec;
+            foreach(self::ASSOC_NOT_CARRIED as $c) unset($row[$c]);
+            $row['measurementID'] = $rec['associationID'];
+            $row['measurementType'] = $rec['associationType'];
+            $row['measurementValue'] = '';
+            list($row['taxonID'], $row['scientificName'], $row['taxonKey']) = $s;
+            list($row['targetTaxonID'], $row['targetScientificName'], $row['targetTaxonKey']) = $t;
+            // the source occurrence's own columns (e.g. WoRMS lifeStage), as for a MoF row; the target's details are on its own Taxon.tsv row (spec C)
+            foreach(@$this->conv_occ_meta[$rec['occurrenceID']] ?: array() as $col => $val) if(in_array($col, $head)) $row[$col] = self::conv_merge_values((string) @$row[$col], array($val));
+            self::conv_finish_row($f, $row, $head);
+            $taxa_with_traits[$s[0]] = ''; $targets[$t[0]] = '';
+            $ret['written']++;
+        }
+        if($report) fclose($report);
+        arsort($ret['reasons']);
+        $ret['target taxa'] = count($targets);
+        return $ret;
+    }
+    private function conv_association_taxon($oID, $occ, $taxa, $role, &$why)
+    {   // (Dec 5, 2026) an association's source or target: occurrenceID -> array(taxonID, scientificName, taxonKey); adds a reason to $why if it can't
+        if($oID === '' || !isset($occ[$oID]))  { $why[] = "$role occurrence not in the occurrence table"; return null; }
+        $taxonID = $occ[$oID];
+        if($taxonID === '')                     { $why[] = "$role occurrence has no taxonID"; return null; }
+        if(!($t = @$taxa[$taxonID]))           { $why[] = "$role taxonID not in the taxon table"; return null; }
+        if(trim((string) $t[0]) === '')         { $why[] = "$role taxon has no scientificName"; return null; }
+        if(trim((string) $t[1]) === '')         { $why[] = "$role taxon has no taxonKey (EOLid)"; return null; }
+        return array($taxonID, $t[0], $t[1]);
     }
     private function conv_sort_contributors($value)
     {   // (Nov 27, 2026) one row's contributor value ("id1|id2", or ";"): returns the IDs kept (real person IDs); the others are counted as left out

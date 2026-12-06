@@ -174,6 +174,9 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $o = new \eol_schema\Occurrence_specific();
         $o->occurrenceID = $occurrence_id;
         $o->taxonID = $rec['taxonID'];
+        if(trim((string) @$rec['targetTaxonID']) !== '') { // (Dec 5, 2026) an association row: the source's sex/lifeStage belong to its occurrence (no MoF row to carry them)
+            foreach(array('sex', 'lifeStage') as $c) if((string) @$rec[$c] !== '') { $o->$c = $rec[$c]; unset($rec[$c]); }
+        }
         /* No need to add these two since they are now accepted in MoF below
         if($val = @$rec['sex']) $o->sex = $val;
         if($val = @$rec['lifeStage']) $o->lifeStage = $val;
@@ -204,6 +207,15 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         else                            $rec['measurementRemarks'] = $meta;
         */
 
+        // (Dec 5, 2026) an association row (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): targetTaxonID filled ->
+        // an association from this row's occurrence to a target occurrence of targetTaxonID; no MoF row. The target taxon is its own Taxon.tsv row (spec B).
+        if(($target = trim((string) @$rec['targetTaxonID'])) !== '') {
+            self::write_association($rec, $target);
+            if(@$rec['referenceID']) self::write_references($rec);
+            return;
+        }
+        foreach(array('targetTaxonID', 'targetScientificName', 'targetTaxonKey') as $c) unset($rec[$c]); // blank on a regular trait row
+
         //step 2: write mof
         unset($rec['taxonID']);
         unset($rec['scientificName']);
@@ -230,6 +242,30 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         if(@$rec['referenceID']) {
             self::write_references($rec);
         }
+    }
+    private function write_association($rec, $target)
+    {   // (Dec 5, 2026) Traits.tsv association row -> a target occurrence + an Association (associationID = measurementID, associationType = measurementType)
+        if(!isset($this->taxon[$target])) @$this->debug['counts']['association: targetTaxonID not in Taxon.tsv']++;
+        $target_oID = md5('target|' . @$rec['measurementID'] . '|' . $target);
+        if(!isset($this->occurrence_ids[$target_oID])) {
+            $o = new \eol_schema\Occurrence_specific();
+            $o->occurrenceID = $target_oID;
+            $o->taxonID = $target;
+            $this->archive_builder->write_object_to_file($o);
+            $this->occurrence_ids[$target_oID] = '';
+        }
+        $a = new \eol_schema\Association();
+        $a->associationID = @$rec['measurementID'] ?: md5('association|' . json_encode($rec));
+        $a->occurrenceID = $rec['occurrenceID'];
+        $a->associationType = $rec['measurementType'];
+        $a->targetOccurrenceID = $target_oID;
+        $skip = array('measurementID', 'occurrenceID', 'measurementType', 'measurementValue', 'taxonID', 'scientificName', 'taxonKey', 'targetTaxonID', 'targetScientificName', 'targetTaxonKey');
+        foreach($rec as $field => $val) { // the other columns the association extension has (source, referenceID, measurementRemarks, ...)
+            if(in_array($field, $skip) || (string) $val === '') continue;
+            if(isset($a->accepted_properties_by_name[$field])) $a->$field = $val;
+            else @$this->debug['counts']["association: column not in the association extension, left out: $field"]++;
+        }
+        $this->archive_builder->write_object_to_file($a); @$this->debug['counts']['count association writes']++;
     }
     private function write_references($rec)
     {   /*Array(

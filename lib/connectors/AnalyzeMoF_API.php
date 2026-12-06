@@ -114,7 +114,9 @@ Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyze
   associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
 Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (only if any), same columns
-  with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term.
+  with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
+  (Dec 5, 2026, associations spec E) a measurementType that is an `association` term with a `value` term in measurementValue, e.g. "have host: vertebrates":
+  kept as a regular trait. With an empty or non-value measurementValue it is deleted ("mType is an EOL association term, but measurementValue is not a value term").
   Debug report section: "Rows kept with a warning (MoF), by warning".
 
 Passes:
@@ -439,7 +441,10 @@ class AnalyzeMoF_API
         $mType = (string) @$rec['measurementType'];
         // (Dec 6, 2026) a value URI that is a `measurement` term is kept (reported in the warning file, mof_warnings()), not deleted
         if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue]) && !isset($this->eol_term_measurements[$mValue])) $ret['Undefined mValue'] = $mValue;
-        if(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
+        if(isset($this->eol_term_associations[$mType])) { // (Dec 5, 2026, spec E) an association term as mType: a regular trait if mValue is a value term (warning, mof_warnings())
+            if(!isset($this->eol_term_values[$mValue])) $ret['mType is an EOL association term, but measurementValue is not a value term'] = $mType;
+        }
+        elseif(strtolower((string) @$rec['measurementOfTaxon']) == 'true') {     // trait row: mType must be a measurement term
             if(!isset($this->eol_term_measurements[$mType])) {
                 if(isset($this->eol_term_values[$mType])) $ret['mType is an EOL value term, not a measurement term'] = $mType; // misused, not undefined
                 else                                      $ret['Undefined mType'] = $mType;
@@ -488,9 +493,14 @@ class AnalyzeMoF_API
     private function mof_warnings($rec)
     {   // (Dec 6, 2026) a kept MoF row worth a warning: its measurementValue is a `measurement` term, not a `value` term
         $mValue = (string) @$rec['measurementValue'];
+        $ret = array();
         if(substr($mValue, 0, 4) == 'http' && !isset($this->eol_term_values[$mValue]) && isset($this->eol_term_measurements[$mValue]))
-            return array('mValue is an EOL measurement term, not a value term' => $mValue);
-        return array();
+            $ret['mValue is an EOL measurement term, not a value term'] = $mValue;
+        // (Dec 5, 2026, spec E) an association term as mType, with a value term in mValue (e.g. "have host: vertebrates"): kept as a regular trait
+        $mType = (string) @$rec['measurementType'];
+        if(isset($this->eol_term_associations[$mType]) && isset($this->eol_term_values[$mValue]))
+            $ret['mType is an EOL association term; kept as a regular trait (value term in measurementValue)'] = $mType;
+        return $ret;
     }
     private function log_warning_row($rec, $warnings)
     {   // (Dec 6, 2026) a MoF row kept with a warning -> neo4j_analyzed/[resource_id]_warning_rows_[date].tsv, like log_deleted_row()

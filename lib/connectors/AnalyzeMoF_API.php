@@ -96,6 +96,10 @@ found by Full Reference Search (FullReferenceSearchAPI::find_DOI(), the same cod
     (and a source that is a reference identifier) using it. Without "supplied_name", the identifiers are kept as they are.
   - Tables analyze_MoF.php leaves out of the output (media, agent, vernacular) don't count as using a reference (Nov 27, 2026).
 
+(Dec 7, 2026) neo4j_analyzed/ (all the reports below) is in the dataset's own folder, no longer one shared resources/neo4j_analyzed/ (analyzed_folder()):
+  TB_dwca: TB_files/[base]_TraitBank/neo4j_analyzed/, e.g. TB_files/23072529_Algae_TraitBank/neo4j_analyzed/;
+  legacy_dwca: TB_files_from_DwCA/[name]_TraitBank/neo4j_analyzed/, e.g. TB_files_from_DwCA/WoRMS_TraitBank/neo4j_analyzed/.
+  generate_TB_files and the legacy convert keep it when they rebuild that folder; it is not in the TraitBank .zip.
 Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with these sections (only those that occur):
   Undefined mValue                                    - value URIs not in the terms list (rules 1-3). (Dec 6, 2026) a value URI that is a
                                                         `measurement` term is no longer deleted: the row is kept, with a warning (see below)
@@ -149,9 +153,28 @@ class AnalyzeMoF_API
         $this->archive_path = $archive_path;
         $this->download_options = array('cache' => 1, 'resource_id' => $resource_id, 'expire_seconds' => 60*60*24*1, 'download_wait_time' => 500000, 'timeout' => 10800, 'download_attempts' => 1, 'delay_in_minutes' => 1);
         $this->debug = array();
-        $temp = CONTENT_RESOURCE_LOCAL_PATH . 'neo4j_analyzed'; if(!is_dir($temp)) mkdir($temp);
+        // (Dec 7, 2026) the reports go to the dataset's own folder (was CONTENT_RESOURCE_LOCAL_PATH/neo4j_analyzed for all), see analyzed_folder()
+        $temp = self::analyzed_folder($resource_id); if(!is_dir($temp)) mkdir($temp, 0775, true);
         $this->neo4j_analyzed_folder = $temp;
+        echo "\nneo4j_analyzed folder: [$temp]\n";
         $this->modulo = 20000; // progress echo every [modulo] rows; a table of a million rows or more uses 100,000 (see progress_modulo())
+    }
+    // (Dec 7, 2026) legacy DwCAs whose Jenkins TARGET (and so the convert's TB_files_from_DwCA/{name}_TraitBank folder) is not the resource_id's base name
+    const LEGACY_FOLDER_NAMES = array('globi_assoc' => 'GloBI', 'fishbase' => 'FishBase', 'wikipedia_en_traits' => 'Wikipedia', 'TreatmentBank_final' => 'TreatmentBank',
+        'AnAge2' => 'AnAge', '1736875776' => 'FungiEcomorphological', '20_ENV_final' => 'ZooKeys', '792_ENV' => 'DeutscheEntZeitschrift',
+        '798_ENV' => 'NotaLepidopterologica', '834_ENV' => 'ZoosystematicsAndEvolution');
+    public static function analyzed_folder($resource_id)
+    {   // (Dec 7, 2026) the dataset's own neo4j_analyzed/ folder, from the resource_id (with or without "_analyzed"):
+        //   TB_dwca:     23072529_Algae_finale               -> TB_files/23072529_Algae_TraitBank/neo4j_analyzed
+        //                (when TB_files/23072529_Algae_TraitBank/ or TB_files/23072529_Algae/ exists)
+        //   legacy_dwca: WoRMS-with-hC_neo4j_1_eolID         -> TB_files_from_DwCA/WoRMS_TraitBank/neo4j_analyzed
+        //                globi_assoc-with-hC_neo4j_1_eolID   -> TB_files_from_DwCA/GloBI_TraitBank/neo4j_analyzed (LEGACY_FOLDER_NAMES)
+        $root = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/');
+        $base = preg_replace('/_analyzed$/', '', (string) $resource_id);
+        foreach(array('/_finale$/', '/-with-hC_neo4j_1_eolID$/', '/_taxaFixed$/') as $re) $base = preg_replace($re, '', $base);
+        if(is_dir("$root/TB_files/{$base}_TraitBank") || is_dir("$root/TB_files/$base")) return "$root/TB_files/{$base}_TraitBank/neo4j_analyzed";
+        $name = @self::LEGACY_FOLDER_NAMES[$base] ?: $base;
+        return "$root/TB_files_from_DwCA/{$name}_TraitBank/neo4j_analyzed";
     }
     /*================================================================= STARTS HERE ======================================================================*/
     private function initial()
@@ -265,7 +288,7 @@ class AnalyzeMoF_API
             fclose($this->deleted_fh); $this->deleted_fh = null;
             $n = array_sum($this->deleted_counts); arsort($this->deleted_counts);
             echo "\nRows deleted: [" . number_format($n) . "], every one with its reason: [{$this->deleted_file}]";
-            $this->debug['Rows deleted (MoF and associations), by reason']["total: " . number_format($n) . "; every row: " . basename($this->deleted_file) . " in neo4j_analyzed/"] = '';
+            $this->debug['Rows deleted (MoF and associations), by reason']["total: " . number_format($n) . "; every row: " . basename($this->deleted_file) . " in " . $this->neo4j_analyzed_folder . "/"] = '';
             foreach($this->deleted_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows deleted (MoF and associations), by reason']["$why  (rows: " . number_format($rows) . ")"] = ''; }
         }
         else echo "\nRows deleted: [0]";
@@ -273,7 +296,7 @@ class AnalyzeMoF_API
             fclose($this->warning_fh); $this->warning_fh = null;
             $n = array_sum($this->warning_counts); arsort($this->warning_counts);
             echo "\nRows kept with a warning: [" . number_format($n) . "], every one with its warning: [{$this->warning_file}]";
-            $this->debug['Rows kept with a warning (MoF), by warning']["total: " . number_format($n) . "; every row: " . basename($this->warning_file) . " in neo4j_analyzed/"] = '';
+            $this->debug['Rows kept with a warning (MoF), by warning']["total: " . number_format($n) . "; every row: " . basename($this->warning_file) . " in " . $this->neo4j_analyzed_folder . "/"] = '';
             foreach($this->warning_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows kept with a warning (MoF), by warning']["$why  (rows: " . number_format($rows) . ")"] = ''; }
         }
         else echo "\nRows kept with a warning: [0]";

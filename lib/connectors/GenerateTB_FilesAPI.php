@@ -26,8 +26,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $dir = $this->TB_folder . "/$this->resource_id"; 
         if(!is_dir($dir)) mkdir($dir);
         else {
-            recursive_rmdir($dir); echo "\n remove: [$dir]\n";
-            mkdir($dir);           echo "\n make: [$dir]\n";
+            self::empty_folder_keep_analyzed($dir); echo "\n emptied (neo4j_analyzed/ kept): [$dir]\n"; // (Dec 7, 2026) was recursive_rmdir + mkdir
         }
         $extensions = array('taxon', 'mof', 'occurrence', 'association');
         mkdir("$dir/temp/");

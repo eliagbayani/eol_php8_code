@@ -1423,6 +1423,17 @@ class ZenodoTraitBankAPI
         }
         return $output;
     }
+    public static function empty_folder_keep_analyzed($dir)
+    {   // (Dec 7, 2026) empties a dataset folder (TB_files/X_TraitBank, TB_files_from_DwCA/X_TraitBank) but keeps its neo4j_analyzed/ (analyze_MoF's reports)
+        $dir = rtrim((string) $dir, '/');
+        if($dir === '' || !is_dir($dir)) return;
+        foreach(glob("$dir/{,.}*", GLOB_BRACE) as $path) {
+            $b = basename($path);
+            if($b == '.' || $b == '..' || $b == 'neo4j_analyzed') continue;
+            if(is_dir($path)) recursive_rmdir($path);
+            else unlink($path);
+        }
+    }
     function small_field($uri)
     {
         // (Dec 5, 2026) only a whole column name TaxonID (or a URI ending in /TaxonID, #TaxonID, :TaxonID): was any "TaxonID", which made targetTaxonID 'targettaxonID'

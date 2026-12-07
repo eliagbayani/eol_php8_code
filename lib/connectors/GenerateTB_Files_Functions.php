@@ -423,7 +423,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $destination = "$TB_folder/$resource_id.zip";
         if(!is_dir($source)) { echo "\nERROR: folder not found [$source]\n"; return false; }
         if(file_exists($destination)) unlink($destination);
-        $cmd = "cd " . escapeshellarg($TB_folder) . " && zip -rq " . escapeshellarg("$resource_id.zip") . " " . escapeshellarg($resource_id) . " -x " . escapeshellarg("$resource_id/temp/*");
+        $cmd = "cd " . escapeshellarg($TB_folder) . " && zip -rq " . escapeshellarg("$resource_id.zip") . " " . escapeshellarg($resource_id) . " -x " . escapeshellarg("$resource_id/temp/*") . " " . escapeshellarg("$resource_id/neo4j_analyzed/*"); // (Dec 7, 2026) analyze_MoF's reports aren't zipped
         shell_exec($cmd);
         if(file_exists($destination)) { echo "\nZip created: [$destination]\n"; return $destination; }
         echo "\nERROR: zip not created [$destination]\n";

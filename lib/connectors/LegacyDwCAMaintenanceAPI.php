@@ -192,7 +192,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         self::conv_input_row_counts($tables);
 
         // a fresh output folder each run
-        if(is_dir($this->conv_out_dir)) recursive_rmdir($this->conv_out_dir);
+        if(is_dir($this->conv_out_dir)) self::empty_folder_keep_analyzed($this->conv_out_dir); // (Dec 7, 2026) keeps neo4j_analyzed/ (analyze_MoF's reports)
         if(!mkdir($this->conv_out_dir . "input_files/", 0775, true)) self::conv_exit("Cannot create folder [{$this->conv_out_dir}input_files/].");
 
         $taxa     = self::conv_write_taxon($taxon_meta, $this->conv_out_dir . "input_files/Taxon.tsv");
@@ -256,7 +256,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   // stops the conversion: no half-written output is left
         echo "\nERROR: $reason\nWill terminate.\n";
         if($this->conv_temp_dir && is_dir($this->conv_temp_dir)) recursive_rmdir($this->conv_temp_dir);
-        if(@$this->conv_out_dir && is_dir($this->conv_out_dir)) recursive_rmdir($this->conv_out_dir);
+        if(@$this->conv_out_dir && is_dir($this->conv_out_dir)) { // (Dec 7, 2026) keeps neo4j_analyzed/; the folder goes only if nothing else is left
+            self::empty_folder_keep_analyzed($this->conv_out_dir); @rmdir($this->conv_out_dir);
+        }
         exit(1);
     }
     private function conv_report_new_columns($file_label, $columns, $known)

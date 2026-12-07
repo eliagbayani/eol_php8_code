@@ -71,7 +71,11 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
 
         //step 3
         if (!($traits_file = $this->get_generic_file_path($concept_id, 'traits'))) exit("\nERROR: No traits.tsv\n");
-        else self::process_table($traits_file, 'build_mof_and_occurrences_array');
+        else {
+            $this->mID_first_line = array(); $this->mID_dup_lines = array(); $this->mID_blank = 0; // (Dec 7, 2026) duplicate measurementIDs
+            self::process_table($traits_file, 'build_mof_and_occurrences_array');
+            self::report_duplicate_measurementIDs($traits_file);
+        }
 
         print_r($this->debug['counts']);
 
@@ -135,7 +139,16 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
                     }
                 }
             }
-            elseif($what == 'build_mof_and_occurrences_array') { self::build_mof_and_occurrences_array($rec); @$this->debug['counts']['count rec']++; }
+            elseif($what == 'build_mof_and_occurrences_array') {
+                $mID = trim((string) @$rec['measurementID']); // (Dec 7, 2026) line numbers of each measurementID, for report_duplicate_measurementIDs()
+                if($mID === '') $this->mID_blank++;
+                elseif(isset($this->mID_first_line[$mID])) $this->mID_dup_lines[$mID][] = $i;
+                else $this->mID_first_line[$mID] = $i;
+                self::build_mof_and_occurrences_array($rec); @$this->debug['counts']['count rec']++;
+            }
+            elseif($what == 'duplicate_measurementID_rows') { // (Dec 7, 2026) the rows of the duplicate measurementIDs, for the report
+                if(isset($this->dup_line_set[$i])) $this->dup_rows[$i] = $rec;
+            }
             elseif($what == 'initialize_references_info') {
                 /*Array( -- the master sources.tsv (references.tsv, column full_reference, before Nov 27, 2026)
                     [identifier] => https://doi.org/10.1093/jn/44.1.43
@@ -149,6 +162,42 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         }
         if($what == 'build_taxon_info') return $this->taxon_info;
         if($what == 'build_occurrence_info') return $this->occurrence_info;
+    }
+    private function report_duplicate_measurementIDs($traits_file)
+    {   // (Dec 7, 2026) a measurementID on more than one traits.tsv row -> [dataset]_duplicate_measurementIDs_[date].tsv in the dataset's
+        // neo4j_analyzed/ (TB_files/[dataset]_TraitBank/neo4j_analyzed/), one row per traits.tsv row of each such ID; no file when all are unique
+        require_library('connectors/AnalyzeMoF_API');
+        $dataset = basename(dirname(dirname($traits_file))); // e.g. 23073330_Botany_Lite (TB_files/23073330_Botany_Lite/input_files/traits.tsv)
+        $folder = AnalyzeMoF_API::analyzed_folder($dataset); if(!is_dir($folder)) mkdir($folder, 0775, true);
+        $file = "$folder/{$dataset}_duplicate_measurementIDs_" . date('Y-m-d') . ".tsv";
+        if(is_file($file)) unlink($file); // a same-day rerun: no stale report
+        $ids = count($this->mID_first_line);
+        $dups = $this->mID_dup_lines;
+        $rows = 0; foreach($dups as $lines) $rows += count($lines) + 1;
+        $msg = "measurementID: " . number_format($ids) . " distinct; on more than one row: " . number_format(count($dups)) . " (" . number_format($rows) . " rows); blank: " . number_format($this->mID_blank);
+        echo "\n$msg\n"; $this->debug['counts']['measurementID check'] = $msg;
+        if(!$dups) { $this->mID_first_line = array(); return; }
+        $this->dup_line_set = array();
+        foreach($dups as $mID => $lines) { $this->dup_line_set[$this->mID_first_line[$mID]] = $mID; foreach($lines as $l) $this->dup_line_set[$l] = $mID; }
+        $this->mID_first_line = array(); // free memory before the second read
+        $this->dup_rows = array();
+        self::process_table($traits_file, 'duplicate_measurementID_rows');
+        $cols = array('taxonID', 'scientificName', 'measurementType', 'measurementValue', 'measurementUnit', 'source', 'referenceID');
+        $fh = fopen($file, 'w');
+        fwrite($fh, implode("\t", array_merge(array('measurementID', 'rows with this measurementID', 'line in traits.tsv'), $cols)) . "\n");
+        $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
+        $by_id = array(); foreach($this->dup_line_set as $line => $mID) $by_id[(string) $mID][] = $line;
+        foreach($by_id as $mID => $lines) {
+            sort($lines);
+            foreach($lines as $line) {
+                $rec = @$this->dup_rows[$line];
+                $vals = array($mID, count($lines), $line); foreach($cols as $c) $vals[] = @$rec[$c];
+                fwrite($fh, implode("\t", array_map($clean, $vals)) . "\n");
+            }
+        }
+        fclose($fh);
+        $this->dup_line_set = array(); $this->dup_rows = array();
+        echo "Duplicate measurementIDs, every row: [$file]\n";
     }
     private function build_mof_and_occurrences_array($rec) //this is Traits
     {   /*Array(

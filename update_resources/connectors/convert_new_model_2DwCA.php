@@ -45,5 +45,6 @@ function process_resource_url($param, $timestart)
     /*$func->generate_measurements_values_associations(); exit("\n-end test utility-\n"); */ //test utility, working OK
     echo "\nend: [$resource_id]\n";
     Functions::finalize_dwca_resource($folder, false, true, $timestart);
+    if($func->undefined_refs_line) echo "\n" . $func->undefined_refs_line . "\n"; // (Dec 7, 2026) the candidates for the unmappable list, last thing shown
 }
 ?>

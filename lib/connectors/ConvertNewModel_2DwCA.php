@@ -50,6 +50,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             22776209 - TraitBank Reference Hierarchy Version 0.9: Names and taxonomic relationships to support the new TraitBank information architecture.            
         */
     }
+    public $undefined_refs_line = ''; // (Dec 7, 2026) see undefined_refs_summary()
     private function initialize($concept_id)
     {}
     function convert_2DwCA($concept_id) 
@@ -85,6 +86,22 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
 
         $this->archive_builder->finalize(true);
         Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs');
+        $this->undefined_refs_line = self::undefined_refs_summary($concept_id); // (Dec 7, 2026) also printed again at the very end of the run
+        echo "\n" . $this->undefined_refs_line . "\n";
+    }
+    private function undefined_refs_summary($concept_id)
+    {   /* (Dec 7, 2026) one line: how many referenceID / source / contributor values of this run are not in the master sources.tsv
+           (exact match), i.e. the candidates for the unmappable list, and the file that lists them, e.g.
+           "37 identifiers not in the master sources.tsv: see [.../23073330_UndefinedRefIDs_debug_2026-12-07.txt]" */
+        $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
+        $real = array_values(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
+        $na   = count($ids) - count($real); // placeholders such as #N/A: not candidates
+        $file = CONTENT_RESOURCE_LOCAL_PATH . $concept_id . "_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
+        if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv"
+                       . (is_file($file) ? " (the file [$file] is from an earlier run today)" : '');
+        $line = number_format(count($real)) . " identifier" . (count($real) == 1 ? '' : 's') . " not in the master sources.tsv";
+        if($na) $line .= ", plus $na placeholder" . ($na == 1 ? '' : 's') . " (#N/A or blank)";
+        return "References: $line: see [$file]";
     }
     function process_table($label_tsv_file, $what)
     {

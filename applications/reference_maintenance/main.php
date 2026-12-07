@@ -128,8 +128,8 @@ function status()
         $api = new ReferenceMaintenanceAPI(array('task' => 'status'));
         if($latest = $api->get_zenodo_info_using_conceptID(REF_CONCEPT_ID, 0)) {
             $s['zenodo'] = array('id' => (string) $latest['id']);
-            foreach($latest['files'] as $f) if($api->local_zenodo_file_name(REF_CONCEPT_ID, basename($f['key'])) == 'sources.tsv' && $s['master']) // also references.tsv, its old name
-                $s['identical'] = strtolower((string) $f['checksum']) === "md5:" . md5_file($s['master']);
+            foreach($latest['files'] as $f) if($api->local_zenodo_file_name(REF_CONCEPT_ID, basename($f['key'])) == 'sources.tsv' && $s['master']) // also references.tsv, its old name, and sources.tsv.zip (Dec 7, 2026)
+                $s['identical'] = strtolower((string) $f['checksum']) === "md5:" . (str_ends_with(basename($f['key']), '.zip') ? $api->md5_of_zipped($s['master']) : md5_file($s['master']));
         }
     } catch(\Throwable $e) {}
     ob_end_clean();
@@ -485,7 +485,7 @@ function copyCmd(btn) {
 
     <tr><td><b>Publish our master to Zenodo</b> (can't be undone)<br>
         <?php if($st['identical']) echo "<p>The Zenodo file is already identical to our master. There's nothing to publish.</p><input type='submit' value='Publish our master to Zenodo' disabled title='The Zenodo file is already identical to our master'>";
-              else echo change_form('publish', 'Publish our master to Zenodo', "Publish our master sources.tsv on Zenodo as a new version?\n\nThis CANNOT be undone."); ?>
+              else echo change_form('publish', 'Publish our master to Zenodo', "Publish our master sources.tsv on Zenodo as a new version, zipped as sources.tsv.zip (the plain sources.tsv is removed from the new version)?\n\nThis CANNOT be undone."); ?>
     </td></tr>
 
     <tr><td><details class="section"><summary><b>Data Manager files</b></summary>

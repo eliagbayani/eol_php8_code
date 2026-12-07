@@ -60,8 +60,11 @@ php do_reference_mtce.php _ '{"task": "set_zenodo_base_references"}'            
     - Makes the newest downloaded Zenodo copy the base, only if it has nothing our master doesn't have. After a publish by upload_file_toZenodo,
       the published file becomes the base automatically.
 php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "22776838"}'                  //upload our local master as a new version on Zenodo: draft only, for review
-    - Creates a new version of the dataset on Zenodo with our local file (default: sources.tsv for References; references.tsv, its old name, is removed from the new version); other files are kept.
-      Stops at a draft, to be reviewed and published on Zenodo. Optional: "file": "traits", "version": "2026-10-28".
+    - Creates a new version of the dataset on Zenodo with our local file (default: sources.tsv for References); other files are kept.
+      (Dec 7, 2026) sources.tsv is zipped first and uploaded as sources.tsv.zip; the plain sources.tsv (and references.tsv, its old name)
+      is removed from the new version. A download unzips it back to sources.tsv, so our local master stays sources.tsv.
+      Stops at a draft, to be reviewed and published on Zenodo. Optional: "file": "traits", "version": "2026-10-28",
+      "dry_run_YN": 1 (only says what would be done on Zenodo: the files it would add and remove; nothing is changed).
       Stops and uploads nothing if Zenodo has changes we don't have yet (an unmerged Zenodo copy, or a newer version than our download).
       The new version's description gets "-(auto uploaded by References Maintenance MM-DD-YYYY)-" at the bottom (earlier such lines are kept).
 php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "22776838", "publish": 1}'    //same, but publish now -- CANNOT be undone

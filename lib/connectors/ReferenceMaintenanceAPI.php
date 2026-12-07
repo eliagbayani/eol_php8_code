@@ -1152,8 +1152,11 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         if(!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "\nERROR: Cannot get the latest version of [$concept_id] from Zenodo\n"; return false; }
         $zfile = null;
         foreach($latest['files'] as $f) if($this->local_zenodo_file_name($concept_id, basename($f['key'])) == 'sources.tsv') { $zfile = $f; break; } // also references.tsv, its old name
-        if(!$zfile) { echo "\nERROR: Zenodo's latest version (record {$latest['id']}) has no sources.tsv (nor references.tsv, its old name)\n"; return false; }
-        if(basename($zfile['key']) != 'sources.tsv') echo "\nNOTE: Zenodo's latest version still has the old name [" . basename($zfile['key']) . "]: compared with our sources.tsv\n";
+        // (Dec 7, 2026) also sources.tsv.zip, as uploaded since then; preferred if a version has both
+        foreach($latest['files'] as $f) if(basename($f['key']) == $this->zipped_zenodo_name($concept_id, 'sources.tsv')) $zfile = $f;
+        if(!$zfile) { echo "\nERROR: Zenodo's latest version (record {$latest['id']}) has no sources.tsv.zip, sources.tsv (nor references.tsv, its old name)\n"; return false; }
+        $zipped = str_ends_with(basename($zfile['key']), '.zip');
+        if(!$zipped && basename($zfile['key']) != 'sources.tsv') echo "\nNOTE: Zenodo's latest version still has the old name [" . basename($zfile['key']) . "]: compared with our sources.tsv\n";
 
         // 1. versions
         $record_file  = CONTENT_RESOURCE_LOCAL_PATH . "TB_files/$concept_id.record_id";
@@ -1164,8 +1167,10 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "Our version:     record " . ($local_record ?: 'unknown') . ($same_version ? " (same as Zenodo's latest)" : " (NOT Zenodo's latest)") . "\n";
 
         // 2. files
-        $local_md5  = md5_file($local_file);
+        // (Dec 7, 2026) Zenodo has sources.tsv.zip: compared with the zip our master would be uploaded as (the same content gives the same zip)
+        $local_md5  = $zipped ? $this->md5_of_zipped($local_file) : md5_file($local_file);
         $zenodo_md5 = preg_match('/^md5:([0-9a-f]{32})$/i', (string) $zfile['checksum'], $m) ? strtolower($m[1]) : '';
+        echo ($zipped ? "Zenodo's file:   " . basename($zfile['key']) . " (md5s below are of the zip)\n" : '');
         echo "md5 ours:        $local_md5\nmd5 Zenodo:      " . ($zenodo_md5 ?: 'unknown') . "\n";
         $ret = array('zenodo_record' => (string) $latest['id'], 'local_record' => $local_record, 'same_version' => $same_version,
                      'identical' => ($zenodo_md5 !== '' && $local_md5 === $zenodo_md5),
@@ -1179,6 +1184,12 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "\nNOT identical. Downloading Zenodo's file to compare row by row...\n";
         $tmp = tempnam(sys_get_temp_dir(), 'references_zenodo_');
         if(!$this->download_url_to_file($zfile['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's " . basename($zfile['key']) . "\n"; return false; }
+        if($zipped) { // (Dec 7, 2026) the sources.tsv inside Zenodo's sources.tsv.zip
+            $ok = self::extract_file_from_zip($tmp, 'sources.tsv', "$tmp.tsv");
+            unlink($tmp);
+            if(!$ok) { @unlink("$tmp.tsv"); echo "ERROR: Cannot unzip Zenodo's " . basename($zfile['key']) . "\n"; return false; }
+            rename("$tmp.tsv", $tmp);
+        }
         $read = function($file) { // array(identifier => array(citation => ''))
             $rows = array();
             foreach(file($file, FILE_IGNORE_NEW_LINES) as $line_no => $line) {
@@ -1219,6 +1230,15 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         else echo "Zenodo hasn't changed since our download, so these are our own changes (rows added, changed or deleted): "
                 . "upload our master when ready (see upload_file_toZenodo).\n";
         return $ret;
+    }
+    function md5_of_zipped($file)
+    {   // (Dec 7, 2026) md5 of the zip $file would be uploaded as (make_zip_of_file()), e.g. our master sources.tsv -> its sources.tsv.zip; '' on error
+        $tmp_dir = sys_get_temp_dir() . "/md5_zip_" . getmypid() . "_" . mt_rand();
+        if(!mkdir($tmp_dir)) return '';
+        $zip = "$tmp_dir/" . basename($file) . ".zip";
+        $md5 = self::make_zip_of_file($file, $zip, basename($file)) ? md5_file($zip) : '';
+        @unlink($zip); @rmdir($tmp_dir);
+        return $md5;
     }
     private function master_backup_path()
     {   // sources_22776838_backup_<Ymd_His>.tsv; never an existing one (two backups in the same second get _2, _3, ...)
@@ -1273,6 +1293,8 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             'version'    => optional, version label, e.g. '2026-10-28'; default: keep the previous version's label
             'remove_files' => optional, file names to remove from the new version, e.g. ["terms_0.9.tsv"] when uploading the renamed terms_1.0.tsv
         Stops and uploads nothing if Zenodo has changes we don't have yet: an unmerged Zenodo copy, or a newer version than the one we downloaded.
+        (Dec 7, 2026) A file in ZIPPED_ZENODO_FILES, e.g. our master sources.tsv, is zipped first and uploaded as sources.tsv.zip;
+        the plain sources.tsv (and references.tsv, its old name) is removed from the new version. Our local file stays sources.tsv.
         Returns the result of upload_new_version_to_zenodo(), or false. */
         $concept_id = trim((string) ($this->param['concept_id'] ?? ''));
         if(!ctype_digit($concept_id)) { echo "\nERROR: concept_id is required, e.g. php do_reference_mtce.php _ '{\"task\": \"upload_file_toZenodo\", \"concept_id\": \"22776838\"}'\n"; return false; }
@@ -1301,7 +1323,26 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $options = array('publish' => !empty($this->param['publish']), 'tool' => 'References Maintenance'); // 'tool': a line at the bottom of Zenodo's description
         if(isset($this->param['version'])) $options['version'] = $this->param['version'];
         if(isset($this->param['remove_files'])) $options['remove_files'] = (array) $this->param['remove_files'];
-        $ret = $this->upload_new_version_to_zenodo($concept_id, $local_file, $options);
+        if(!empty($this->param['dry_run_YN'])) $options['dry_run'] = true; // only says what would be done on Zenodo
+
+        // (Dec 7, 2026) zipped upload: sources.tsv -> sources.tsv.zip (a temp file); the plain file and its old names leave the new version
+        $upload_file = $local_file; $tmp_dir = null;
+        if($zip_name = $this->zipped_zenodo_name($concept_id, basename($local_file))) {
+            $tmp_dir = sys_get_temp_dir() . "/zenodo_upload_" . getmypid() . "_" . mt_rand();
+            if(!mkdir($tmp_dir, 0775, true)) { echo "\nERROR: Cannot create a temp folder [$tmp_dir]. Nothing was uploaded.\n"; return false; }
+            $upload_file = "$tmp_dir/$zip_name";
+            if(!self::make_zip_of_file($local_file, $upload_file, basename($local_file))) { @rmdir($tmp_dir); echo "Nothing was uploaded.\n"; return false; }
+            echo "Zipped [" . basename($local_file) . "] (" . number_format(filesize($local_file)) . " bytes) to [$zip_name] (" . number_format(filesize($upload_file)) . " bytes): the zip is what goes to Zenodo\n";
+            $keys = array_map('basename', array_column($latest['files'] ?? array(), 'key'));
+            $plain = array_merge(array(basename($local_file)), array_keys(array_filter(self::RENAMED_ZENODO_FILES[$concept_id] ?? array(), fn($new) => $new === basename($local_file))));
+            foreach($plain as $name) if(in_array($name, $keys) && !in_array($name, $options['remove_files'] ?? array())) {
+                $options['remove_files'][] = $name;
+                echo "[$name] will be removed from the new version (replaced by [$zip_name])\n";
+            }
+        }
+        $ret = $this->upload_new_version_to_zenodo($concept_id, $upload_file, $options);
+        if($tmp_dir) { @unlink($upload_file); @rmdir($tmp_dir); }
+        if(!empty($options['dry_run'])) return $ret;
 
         // after publishing, our local file IS the latest version -> record it, so the next upload isn't stopped by check 2
         if($ret && $ret['published'] && $ret['record_id']) {

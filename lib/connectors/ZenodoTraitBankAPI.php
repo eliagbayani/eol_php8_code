@@ -23,6 +23,9 @@ class ZenodoTraitBankAPI
     // Zenodo files with an old name: renamed right after a download, so our tools only see the new name.
     // e.g. References versions published before Nov 27, 2026 have references.tsv (no header row), now sources.tsv.
     const RENAMED_ZENODO_FILES = array('22776838' => array('references.tsv' => 'sources.tsv'));
+    // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
+    // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
+    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.zip' => 'sources.tsv'));
 
     // Local working copy of the GitHub repo EOL/unmappable_reference_identifiers. Each time our unmappable_identifiers.tsv or our
     // master sources.tsv changes, it is copied here by copy_to_github_folder().
@@ -221,13 +224,71 @@ class ZenodoTraitBankAPI
         else echo "Same version as Zenodo's latest (record $record_id), but some files are missing or empty: downloading again\n";
         $saved = $this->set_aside_protected_files($concept_id, $dest_dir);
         $ret = $this->download_zenodo_files_fresh($arr, $folder_name, $dest_dir, $record_file, $record_id);
+        if ($ret) $this->unzip_zipped_zenodo_files($concept_id, $dest_dir); // (Dec 7, 2026) e.g. sources.tsv.zip -> sources.tsv
         $this->rename_old_zenodo_files($concept_id, $dest_dir);
         $this->restore_protected_files($saved, $dest_dir, $concept_id); // also after a failed download
         return $ret;
     }
     function local_zenodo_file_name($concept_id, $filename)
     {   // our name for a Zenodo file, e.g. (22776838, 'references.tsv') -> 'sources.tsv'; other files keep their name
-        return self::RENAMED_ZENODO_FILES[(string) $concept_id][$filename] ?? $filename;
+        // (Dec 7, 2026) also a zipped file: (22776838, 'sources.tsv.zip') -> 'sources.tsv'
+        return self::RENAMED_ZENODO_FILES[(string) $concept_id][$filename] ?? self::ZIPPED_ZENODO_FILES[(string) $concept_id][$filename] ?? $filename;
+    }
+    function zipped_zenodo_name($concept_id, $filename)
+    {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'sources.tsv.zip'; null if not zipped
+        $zip = array_search($filename, self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), true);
+        return $zip === false ? null : $zip;
+    }
+    static function make_zip_of_file($file, $zip_file, $entry_name = null)
+    {   /* (Dec 7, 2026) $file -> $zip_file with that one file inside, named $entry_name (default basename($file)). Returns true, or false.
+           Written here byte by byte (one deflated entry, dated 1980-01-01 00:00, the earliest a zip can hold), not with ZipArchive or the zip
+           command: their bytes depend on the time zone and the program's version. So the same content always gives the same zip (same md5),
+           on the Mac and on eol-archive, and an unchanged file is seen as unchanged on Zenodo (see upload_new_version_to_zenodo()). */
+        $entry_name = $entry_name ?? basename($file);
+        if (($data = @file_get_contents($file)) === false) { echo "ERROR: Cannot read [$file]\n"; return false; }
+        if (($deflated = gzdeflate($data, 6)) === false) { echo "ERROR: Cannot compress [$file]\n"; return false; }
+        $crc = crc32($data); $size = strlen($data); $csize = strlen($deflated); $n = strlen($entry_name);
+        $time = 0; $date = (0 << 9) | (1 << 5) | 1; // DOS date 1980-01-01, time 00:00:00
+        $local   = pack('VvvvvvVVVvv', 0x04034b50, 20, 0, 8, $time, $date, $crc, $csize, $size, $n, 0) . $entry_name;
+        $central = pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, 8, $time, $date, $crc, $csize, $size, $n, 0, 0, 0, 0, 0, 0) . $entry_name;
+        $end     = pack('VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen($central), strlen($local) + $csize, 0);
+        $part = "$zip_file.part";
+        if (@file_put_contents($part, $local . $deflated . $central . $end) === false || !rename($part, $zip_file)) {
+            @unlink($part); echo "ERROR: Cannot write zip file [$zip_file]\n"; return false;
+        }
+        return true;
+    }
+    static function extract_file_from_zip($zip_file, $entry_name, $dest)
+    {   /* (Dec 7, 2026) the file $entry_name inside $zip_file -> $dest (written to $dest.part first). Returns true, or false. */
+        $part = "$dest.part";
+        @unlink($part);
+        if (class_exists('ZipArchive')) {
+            $zip = new \ZipArchive();
+            if (($res = $zip->open($zip_file)) !== true) { echo "ERROR: Cannot open zip file [$zip_file], ZipArchive error code: $res\n"; return false; }
+            $in = $zip->getStream($entry_name);
+            $ok = $in && ($out = fopen($part, 'w')) && stream_copy_to_stream($in, $out) !== false;
+            if ($in) fclose($in);
+            if (!empty($out)) fclose($out);
+            $zip->close();
+        }
+        else {
+            exec("unzip -p " . escapeshellarg($zip_file) . " " . escapeshellarg($entry_name) . " > " . escapeshellarg($part) . " 2>/dev/null", $output, $exit_code);
+            $ok = ($exit_code === 0);
+        }
+        if (!$ok || !is_file($part) || filesize($part) == 0) { echo "ERROR: No [$entry_name] in [$zip_file], or it cannot be extracted\n"; @unlink($part); return false; }
+        return rename($part, $dest);
+    }
+    private function unzip_zipped_zenodo_files($concept_id, $dest_dir)
+    {   // (Dec 7, 2026) right after a download/extraction: Zenodo's sources.tsv.zip -> sources.tsv (ZIPPED_ZENODO_FILES), and the .zip is deleted,
+        // before our protected copy is put back, so Zenodo's copy is saved beside the folder as usual (restore_protected_files())
+        foreach (self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array() as $zip => $name) {
+            if (!is_file($dest_dir . $zip)) continue;
+            if (is_file($dest_dir . $name)) { echo "NOTE: Zenodo's version has both [$zip] and [$name]: [$zip] is used\n"; }
+            if (!self::extract_file_from_zip($dest_dir . $zip, $name, $dest_dir . $name)) { echo "ERROR: Cannot unzip Zenodo's [$zip]; it is kept as it is\n"; continue; }
+            chmod($dest_dir . $name, 0644);
+            unlink($dest_dir . $zip);
+            echo "Zenodo's [$zip] unzipped to [$name]\n";
+        }
     }
     private function rename_old_zenodo_files($concept_id, $dest_dir)
     {   // right after a download/extraction: a Zenodo file with an old name gets our name (RENAMED_ZENODO_FILES),
@@ -934,6 +995,7 @@ class ZenodoTraitBankAPI
 
         $saved = $this->set_aside_protected_files($concept_id, $dest_dir);
         $ret = $this->extract_zenodo_zip_fresh($zip_file, $folder_name, $dest_dir);
+        if ($ret) $this->unzip_zipped_zenodo_files($concept_id, $dest_dir); // (Dec 7, 2026) e.g. sources.tsv.zip -> sources.tsv
         $this->rename_old_zenodo_files($concept_id, $dest_dir);
         $this->restore_protected_files($saved, $dest_dir, $concept_id); // also after a failed extraction
         return $ret;

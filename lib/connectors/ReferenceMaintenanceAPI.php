@@ -255,7 +255,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $tmp = $references_tsv . ".tmp"; // write to a temp file first, so a failed write can't leave a half-written TSV
         if(file_put_contents($tmp, implode("\n", $master)) === false || !rename($tmp, $references_tsv)) { echo "\nERROR: Cannot update [$references_tsv]\n"; return false; }
         echo "Updated: [$references_tsv]\n";
-        $log_file = CONTENT_RESOURCE_LOCAL_PATH . "sources_" . $this->main_datasets['References_conceptID'] . "_removed_duplicates_" . date("Ymd_His") . ".tsv";
+        $log_file = self::history_dir('sources') . "sources_" . $this->main_datasets['References_conceptID'] . "_removed_duplicates_" . date("Ymd_His") . ".tsv";
         if(file_put_contents($log_file, implode("\n", $log) . "\n") !== false) echo "Deleted rows saved in: [$log_file]\n";
         self::print_row_stats($orig, count($delete), self::count_data_rows($references_tsv), 'deleted');
 
@@ -392,7 +392,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             $tmp = $references_tsv . ".tmp"; // write to a temp file first, so a failed write can't leave a half-written TSV
             if(file_put_contents($tmp, implode("\n", $master)) === false || !rename($tmp, $references_tsv)) { echo "\nERROR: Cannot update [$references_tsv]\n"; return false; }
             echo "\nReplaced the citation of " . count($replace) . " reference(s): [$references_tsv]\n";
-            $log_file = CONTENT_RESOURCE_LOCAL_PATH . "sources_" . $this->main_datasets['References_conceptID'] . "_replaced_citations_" . date("Ymd_His") . ".tsv";
+            $log_file = self::history_dir('sources') . "sources_" . $this->main_datasets['References_conceptID'] . "_replaced_citations_" . date("Ymd_His") . ".tsv";
             if(file_put_contents($log_file, implode("\n", $log) . "\n") !== false) echo "Old and new citations saved in: [$log_file]\n";
             $this->copy_to_github_folder($references_tsv);
         }
@@ -407,7 +407,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "\nUnmappable identifiers: [$tsv]\n";
         $orig1 = self::count_data_rows($tsv);
         if($deleted) {
-            $backup = dirname($tsv) . "/unmappable_identifiers_backup_" . date("Ymd_His") . ".tsv";
+            $backup = self::history_dir('unmappable') . "unmappable_identifiers_backup_" . date("Ymd_His") . ".tsv"; // (Dec 8, 2026) unmappable_history/
             if(!copy($tsv, $backup)) { echo "\nERROR: Cannot backup [$tsv]\n"; return false; }
             echo "Backup: [$backup]\n";
             $tmp = $tsv . ".tmp"; // write to a temp file first, so a failed write can't leave a half-written TSV
@@ -423,7 +423,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
     }
     private function write_dm_result_report($results)
     {   /* (Dec 1, 2026) the result of a Data Manager's file, to give back to her: one row per row of her file, in her order.
-           CONTENT_RESOURCE_LOCAL_PATH/sources_22776838_dm_result_<date>.tsv, columns: identifier, citation (as in her file), result, note
+           CONTENT_RESOURCE_LOCAL_PATH/sources_history/sources_22776838_dm_result_<date>.tsv, columns: identifier, citation (as in her file), result, note
              added                  new to the master
              replaced               its citation in the master is now hers (replace_existing_YN); note: the old citation
              already in the master  same citation: nothing to do
@@ -434,7 +434,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $clean = fn($v) => str_replace(array("\t", "\r", "\n"), ' ', (string) $v);
         $lines = array("identifier\tcitation\tresult\tnote");
         foreach($results as $r) $lines[] = implode("\t", array_map($clean, $r));
-        $file = CONTENT_RESOURCE_LOCAL_PATH . "sources_" . $this->main_datasets['References_conceptID'] . "_dm_result_" . date("Ymd_His") . ".tsv";
+        $file = self::history_dir('sources') . "sources_" . $this->main_datasets['References_conceptID'] . "_dm_result_" . date("Ymd_His") . ".tsv";
         if(file_put_contents($file, implode("\n", $lines) . "\n") === false) { echo "\nERROR: Cannot write [$file]\n"; return false; }
         $n = array_count_values(array_column($results, 2)); ksort($n);
         echo "\nResult for the Data Manager (" . number_format(count($results)) . " rows: " . implode(', ', array_map(fn($k, $v) => "$k " . number_format($v), array_keys($n), $n)) . "): [$file]\n";
@@ -779,7 +779,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         }
 
         // 5. backup, record of the removed rows, then rewrite the list safely
-        $dir = dirname($tsv) . "/"; $date = date("Ymd_His");
+        $dir = self::history_dir('unmappable'); $date = date("Ymd_His"); // (Dec 8, 2026) backup and record in unmappable_history/
         $backup = $dir . "unmappable_identifiers_backup_$date.tsv";
         if(!copy($tsv, $backup)) { echo "\nERROR: Cannot backup [$tsv]\n"; return false; }
         $record = $dir . "unmappable_identifiers_removed_notInDatasets_$date.tsv";
@@ -864,7 +864,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             if(!self::append_to_sources_master($references_tsv, $master_rows)) return false; // backup + GitHub copy
             echo "Added to the master (found in CrossRef): " . count($master_rows) . ". Upload it to Zenodo when ready (upload_file_toZenodo).\n";
         }
-        $date = date("Ymd_His"); $dir = dirname($tsv) . "/";
+        $date = date("Ymd_His"); $dir = self::history_dir('unmappable'); // (Dec 8, 2026) backup and record in unmappable_history/
         if(is_file($tsv)) {
             $backup = $dir . "unmappable_identifiers_backup_$date.tsv";
             if(!copy($tsv, $backup)) { echo "\nERROR: Cannot backup [$tsv]\n"; return false; }
@@ -1130,7 +1130,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $dups = array_values(array_filter($recs, fn($r) => $count[$r[0]] > 1));
         usort($dups, fn($a, $b) => strcmp($a[0], $b[0]) ?: $a[2] <=> $b[2]);
 
-        $tsv = CONTENT_RESOURCE_LOCAL_PATH . "sources_duplicate_identifiers_" . date("Ymd") . ".tsv";
+        $tsv = self::history_dir('sources') . "sources_duplicate_identifiers_" . date("Ymd") . ".tsv";
         $rows = array("identifier\tcitation\tmaster_row");
         foreach($dups as $r) $rows[] = implode("\t", $r);
         $tmp = $tsv . ".tmp"; // write to a temp file first, so a failed write can't leave a half-written TSV
@@ -1223,7 +1223,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "Identifiers on both, with a different citation: " . number_format(count($diff_ids)) . "\n";
         if(!$report) { echo "Same rows: the files differ only in their header, row order or line endings.\n"; return $ret; }
         foreach(array_slice($report, 0, 10) as $line) echo "    " . mb_substr($line, 0, 150) . "\n";
-        $ret['report'] = CONTENT_RESOURCE_LOCAL_PATH . "sources_{$concept_id}_compare_zenodo_record{$latest['id']}_" . date("Ymd_His") . ".tsv";
+        $ret['report'] = self::history_dir('sources') . "sources_{$concept_id}_compare_zenodo_record{$latest['id']}_" . date("Ymd_His") . ".tsv";
         file_put_contents($ret['report'], "where\tidentifier\tcitation\n" . implode("\n", $report) . "\n");
         echo "All differences saved in: [{$ret['report']}]\n";
         if(!$same_version) echo "Zenodo has a newer version than ours: download it and sync before uploading (see sync_zenodo_references).\n";
@@ -1242,7 +1242,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
     }
     private function master_backup_path()
     {   // sources_22776838_backup_<Ymd_His>.tsv; never an existing one (two backups in the same second get _2, _3, ...)
-        $base = CONTENT_RESOURCE_LOCAL_PATH . "sources_" . $this->main_datasets['References_conceptID'] . "_backup_" . date("Ymd_His");
+        $base = self::history_dir('sources') . "sources_" . $this->main_datasets['References_conceptID'] . "_backup_" . date("Ymd_His"); // (Dec 8, 2026) sources_history/
         $path = "$base.tsv";
         for($n = 2; file_exists($path); $n++) $path = "{$base}_$n.tsv";
         return $path;

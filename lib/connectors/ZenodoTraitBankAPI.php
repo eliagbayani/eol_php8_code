@@ -234,6 +234,15 @@ class ZenodoTraitBankAPI
         // (Dec 7, 2026) also a zipped file: (22776838, 'sources.tsv.zip') -> 'sources.tsv'
         return self::RENAMED_ZENODO_FILES[(string) $concept_id][$filename] ?? self::ZIPPED_ZENODO_FILES[(string) $concept_id][$filename] ?? $filename;
     }
+    static function history_dir($kind)
+    {   /* (Dec 8, 2026) the folder for the history and report files of a References Maintenance file, e.g.
+           'sources' -> resources/sources_history/ (master backups, compare reports, dm_result, replaced citations, Zenodo sync logs, ...)
+           'unmappable' -> resources/unmappable_history/ (backups and records of unmappable_identifiers.tsv)
+           Created when missing; writable by both the web and the Jenkins containers. */
+        $dir = CONTENT_RESOURCE_LOCAL_PATH . "{$kind}_history/";
+        if (!is_dir($dir)) { @mkdir($dir, 0777, true); @chmod($dir, 0777); }
+        return $dir;
+    }
     function zipped_zenodo_name($concept_id, $filename)
     {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'sources.tsv.zip'; null if not zipped
         $zip = array_search($filename, self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), true);
@@ -491,7 +500,7 @@ class ZenodoTraitBankAPI
         }
         else {
             $stem = pathinfo($filename, PATHINFO_FILENAME); $ext = pathinfo($filename, PATHINFO_EXTENSION); $date = date("Ymd_His");
-            $backup = CONTENT_RESOURCE_LOCAL_PATH . "{$stem}_{$concept_id}_backup_$date.$ext";
+            $backup = self::history_dir($stem) . "{$stem}_{$concept_id}_backup_$date.$ext"; // (Dec 8, 2026) e.g. sources_history/
             if (!copy($local_file, $backup)) { echo "ERROR: Cannot backup [$local_file]\n"; return false; }
             echo "Backup: [$backup]\n";
             // local rows in their order, minus the removed ones, then the added ones in Zenodo's order; same line endings as our file
@@ -502,7 +511,7 @@ class ZenodoTraitBankAPI
             $header = ($d['local']['header'] !== null) ? $d['local']['header'] . $d['local']['header_eol'] : ''; // header keeps its own line ending
             $tmp = "$local_file.tmp";
             if (file_put_contents($tmp, $header . implode($eol, $lines) . $eol) === false || !rename($tmp, $local_file)) { @unlink($tmp); echo "ERROR: Cannot update [$local_file]\n"; return false; }
-            $log = CONTENT_RESOURCE_LOCAL_PATH . "{$stem}_{$concept_id}_zenodo_sync_$date.tsv";
+            $log = self::history_dir($stem) . "{$stem}_{$concept_id}_zenodo_sync_$date.tsv";
             $rows = array("action\tidentifier\trow");
             foreach ($d['removed'] as $line) $rows[] = "removed\t" . $id_of($line) . "\t" . str_replace("\t", " | ", $line);
             foreach ($d['added'] as $line)   $rows[] = "added\t"   . $id_of($line) . "\t" . str_replace("\t", " | ", $line);
@@ -644,7 +653,7 @@ class ZenodoTraitBankAPI
         $orig = $count_rows($local_file);
 
         if ($diff['new_rows']) {
-            $backup = CONTENT_RESOURCE_LOCAL_PATH . "{$stem}_{$concept_id}_backup_" . date("Ymd_His") . ".$ext";
+            $backup = self::history_dir($stem) . "{$stem}_{$concept_id}_backup_" . date("Ymd_His") . ".$ext"; // (Dec 8, 2026) e.g. sources_history/
             if (!copy($local_file, $backup)) { echo "ERROR: Cannot backup [$local_file]\n"; return false; }
             echo "Backup: [$backup]\n";
             $contents = file_get_contents($local_file);
@@ -661,7 +670,7 @@ class ZenodoTraitBankAPI
 
         $conflicts_file = null;
         if ($diff['conflicts']) {
-            $conflicts_file = CONTENT_RESOURCE_LOCAL_PATH . "{$stem}_{$concept_id}_zenodo_conflicts_" . date("Ymd_His") . ".tsv";
+            $conflicts_file = self::history_dir($stem) . "{$stem}_{$concept_id}_zenodo_conflicts_" . date("Ymd_His") . ".tsv";
             $rows = array("identifier\tlocal_value\tzenodo_value");
             foreach ($diff['conflicts'] as $id => $c) foreach ($c['zenodo'] as $value) $rows[] = "$id\t" . implode(" || ", $c['local']) . "\t$value";
             file_put_contents($conflicts_file, implode("\n", $rows) . "\n");

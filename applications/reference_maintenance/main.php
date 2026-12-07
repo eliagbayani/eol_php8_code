@@ -55,15 +55,21 @@ $dm_kinds = array( // Data Manager file kinds: task, accepted headers, options (
 );
 
 function is_downloadable($name) { foreach($GLOBALS['download_re'] as $re) if(preg_match($re, $name)) return true; return false; }
+function report_path($name)
+{   // (Dec 8, 2026) where a report file is: sources_history/, unmappable_history/, else the resources folder (e.g. unmappable_identifiers.tsv). null if none.
+    // $name is a plain file name that passed is_downloadable(), never a path
+    foreach(array('sources_history/', 'unmappable_history/', '') as $sub) if(is_file($GLOBALS['res_dir'] . $sub . $name)) return $GLOBALS['res_dir'] . $sub . $name;
+    return null;
+}
 
 // [Download]: only the report files above
 if(isset($_GET['download'])) {
     $name = (string) $_GET['download'];
-    if(!is_downloadable($name) || !is_file($res_dir . $name)) { http_response_code(404); exit("Not found"); }
+    if(!is_downloadable($name) || !($path = report_path($name))) { http_response_code(404); exit("Not found"); }
     header('Content-Type: text/tab-separated-values; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $name . '"');
-    header('Content-Length: ' . filesize($res_dir . $name));
-    readfile($res_dir . $name);
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
     exit;
 }
 
@@ -94,7 +100,7 @@ function files_in_log($log)
 {   // [Download] links for the report files the task wrote (the ones named in its output)
     preg_match_all('#[A-Za-z0-9_.-]+\.tsv#', $log, $m);
     $links = array();
-    foreach(array_unique($m[0]) as $name) if(is_downloadable($name) && is_file($GLOBALS['res_dir'] . $name))
+    foreach(array_unique($m[0]) as $name) if(is_downloadable($name) && report_path($name))
         $links[] = h($name) . " <a class='button' href='main.php?download=" . rawurlencode($name) . "'>Download</a>";
     return $links ? "<p>Files: <br>" . implode("<br>", $links) . "</p>" : '';
 }
@@ -380,7 +386,7 @@ elseif($action == 'dm_apply') {
         $out .= "<p>File: [" . h($saved) . "]</p>";
         $out .= $ret ? "<p class='good'><b>Done:</b> " . h(json_encode($ret)) . "</p>" : "<p class='bad'><b>Nothing was applied.</b> See the log.</p>";
         // (Dec 1, 2026) the result of her file, row by row, to send back to the Data Manager
-        if(preg_match('/Result for the Data Manager \(([^)]*)\): \[[^\]]*\/(sources_22776838_dm_result_\d{8}_\d{6}\.tsv)\]/', $log, $m) && is_file($res_dir . $m[2]))
+        if(preg_match('/Result for the Data Manager \(([^)]*)\): \[[^\]]*\/(sources_22776838_dm_result_\d{8}_\d{6}\.tsv)\]/', $log, $m) && report_path($m[2]))
             $out .= "<p><b>Result for the Data Manager</b>: one row per row of her file, with what happened to it (" . h($m[1]) . "). "
                   . "<a class='button' href='main.php?download=" . rawurlencode($m[2]) . "'>Download</a> for the Data Manager<br>"
                   . "<small>" . h($m[2]) . ". Columns: identifier, citation (as in her file), result, note.</small></p>";

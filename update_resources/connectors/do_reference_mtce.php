@@ -3,6 +3,10 @@ namespace php_active_record;
 /* Maintenance of the TB References: 
 Web page (status, reports, previews, changes with the maintenance tools password TERMS_MTCE_PASSWORD, Data Manager file uploads):
     http://localhost:81/eol_php8_code/applications/reference_maintenance/main.php -- runs the same tasks; every command below still works as before.
+History and report files (Dec 8, 2026), in CONTENT_RESOURCE_LOCAL_PATH:
+    sources_history/    the master's: backups, compare reports, dm_result, replaced citations, removed duplicates, duplicate lists, Zenodo sync logs
+    unmappable_history/ the unmappable list's: backups, sync records, removed_notInDatasets records
+    (unmappable_identifiers.tsv itself stays in CONTENT_RESOURCE_LOCAL_PATH; the master stays in TB_files/22776838_Sources/input_files/sources.tsv)
 start Oct 23, 2026:
 php do_reference_mtce.php _ '{"task": "prepare_undefined_referenceIDs_list"}'               //steps 1 & 2
     - Step 1: collects the undefined referenceIDs from the latest numbers_UndefinedRefIDs_debug_*.txt file of each dataset (older dates are deleted)
@@ -34,16 +38,16 @@ php do_reference_mtce.php _ '{"task": "sync_unmappable_identifiers_with_datasets
     - Optional "crossref_YN": 1 -> the new IDs are looked up in CrossRef first: those found are added to the master (backup first; then upload it
       to Zenodo when ready), the rest go to the list with CrossRef's status (e.g. "Not a DOI").
     - Stops and changes nothing if any copy is missing or older than Zenodo's latest version (prints the re-download commands).
-      Backup and a record of every added/removed row are saved (unmappable_identifiers_sync_<date>.tsv); the list is copied to the GitHub folder.
+      Backup and a record of every added/removed row are saved (unmappable_history/unmappable_identifiers_sync_<date>.tsv); the list is copied to the GitHub folder.
 
 php do_reference_mtce.php _ '{"task": "utility_report_duplicate_identifiers_from_master"}'  //Utility : step 6
     - Report only, changes nothing: lists the identifiers that appear more than once in our master sources.tsv
-      -> references_duplicate_identifiers_YYYYMMDD.tsv, sorted by identifier.
+      -> sources_history/sources_duplicate_identifiers_YYYYMMDD.tsv, sorted by identifier.
 php do_reference_mtce.php _ '{"task": "compare_master_with_zenodo"}'                        //Utility: is our master the same as Zenodo's?
     - Report only, changes nothing: compares our local master sources.tsv with the one in Zenodo's latest version.
       Shows both versions (record IDs) and both md5s. If the files aren't identical, Zenodo's file is downloaded to a temp file and
       compared row by row: rows only in our master, rows only on Zenodo, identifiers whose citation differs
-      -> references_22776838_compare_zenodo_record<N>_<date>.tsv
+      -> sources_history/sources_22776838_compare_zenodo_record<N>_<date>.tsv
 
 php do_reference_mtce.php _ '{"task": "merge_zenodo_references"}'                           //merge Zenodo's new copy of sources.tsv into our local master
     - A Zenodo download keeps our master and saves Zenodo's copy beside the folder (references_from_zenodo_record<N>.tsv).
@@ -55,7 +59,7 @@ php do_reference_mtce.php _ '{"task": "sync_zenodo_references"}'                
     - Like merge_zenodo_references, but compares 3 copies: the Zenodo version we last synced with (the base, kept beside the folder as
       references_zenodo_base_record<N>.tsv), Zenodo's new copy, and our master. So it also applies Zenodo's DELETIONS and CHANGED citations:
       rows deleted on Zenodo are removed from our master, changed citations replace ours, new rows are added, and our own additions are kept.
-      Backup made first; a log of every added/removed row is saved (references_22776838_zenodo_sync_<date>.tsv). Zenodo's copy then becomes the new base.
+      Backup made first; a log of every added/removed row is saved (sources_history/sources_22776838_zenodo_sync_<date>.tsv). Zenodo's copy then becomes the new base.
 php do_reference_mtce.php _ '{"task": "set_zenodo_base_references"}'                        //one-time setup of the sync merge
     - Makes the newest downloaded Zenodo copy the base, only if it has nothing our master doesn't have. After a publish by upload_file_toZenodo,
       the published file becomes the base automatically.
@@ -78,7 +82,7 @@ php do_reference_mtce.php _ '{"task": "update_master_references_with_datamanager
     - "file" (required): the Data Manager's copy of unmappable_identifiers.tsv (identifier, status, citation) with the citations typed in. The old column name full_reference is also accepted.
       A 2-column file (identifier, citation) is also accepted, e.g. from_Jen/references_add_template.tsv (use it with "skip_unmappable_update_YN": 1).
     - Step 1: rows with a citation are added to our master sources.tsv (backup made first); identifiers already in the master are ignored (listed).
-      (Dec 1, 2026) Then the result of her file is saved, to give back to the Data Manager: sources_22776838_dm_result_<date>.tsv, one row per
+      (Dec 1, 2026) Then the result of her file is saved, to give back to the Data Manager: sources_history/sources_22776838_dm_result_<date>.tsv, one row per
       row of her file (identifier, citation, result, note), result = added / replaced / already in the master / not changed / ignored / skipped.
       The page offers it as "[Download] for the Data Manager". Not made in a dry run.
     - Step 2: the master is copied to the GitHub folder. 
@@ -90,7 +94,7 @@ php do_reference_mtce.php _ '{"task": "update_master_references_with_datamanager
     - Optional "skip_unmappable_update_YN": 1 -> stops after step 3: steps 4 & 5 are not done, our unmappable_identifiers.tsv is left as is.
       e.g. for a file of new references that were never on our unmappable list. Works with "dry_run_YN" and "publish" too.
     - Optional "replace_existing_YN": 1 -> an identifier already in the master with a different citation gets the new one, in place (same row),
-      only if it is on exactly one master row. Backup made first; the old and new citations are saved (references_22776838_replaced_citations_<date>.tsv).
+      only if it is on exactly one master row. Backup made first; the old and new citations are saved (sources_history/sources_22776838_replaced_citations_<date>.tsv).
       e.g. from_Jen/references_add_template.tsv: "skip_unmappable_update_YN": 1, "replace_existing_YN": 1 (run fix_duplicate_issue_in_master_references first,
       with "no_upload_YN": 1, so that one upload carries both changes).
 
@@ -101,7 +105,7 @@ php do_reference_mtce.php _ '{"task": "fix_duplicate_issue_in_master_references"
     - "file" (required): the Data Manager's list of master rows to delete (identifier, citation, master_row), e.g. picked from the duplicates report.
     - Step 1: a master row is deleted only if its identifier and citation match exactly, at row master_row (header = row 1). If master_row is blank,
       the identifier + citation match is enough. Rows that don't match are skipped and listed. Backup made first; the deleted rows are saved
-      (references_22776838_removed_duplicates_<date>.tsv), and the identifiers still on more than one row are listed.
+      (sources_history/sources_22776838_removed_duplicates_<date>.tsv), and the identifiers still on more than one row are listed.
     - Step 2: the master is copied to the GitHub folder. Step 3: the master is uploaded to Zenodo (same as upload_file_toZenodo, with its safety checks).
       Optional "no_upload_YN": 1 -> step 3 is not done (no Zenodo upload), e.g. when another change follows and one upload should carry both.
 

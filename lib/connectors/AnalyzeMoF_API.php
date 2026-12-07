@@ -116,6 +116,7 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   (Nov 30, 2026) The Undefined/EOL value term sections give each term with the number of rows it deleted, e.g. "...Ash_content  (rows: 121)".
 Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_[date].tsv (only if any): table, measurementID or
   associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
+  (Dec 8, 2026) Each run first removes the resource's earlier deleted_rows and warning_rows files (any date), so none is left out of date.
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
 Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (only if any), same columns
   with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
@@ -203,6 +204,7 @@ class AnalyzeMoF_API
         $this->del_mID = array();       // measurementIDs to delete (their descendants are deleted too)
         $this->problem_rows = array(); $this->deleted_fh = null; $this->deleted_file = ''; $this->deleted_counts = array(); // (Nov 30, 2026) deleted-rows report
         $this->warning_fh = null; $this->warning_file = ''; $this->warning_counts = array(); // (Dec 6, 2026) rows kept with a warning
+        self::remove_old_row_reports(); // (Dec 8, 2026) so a run that deletes nothing (or warns of nothing) leaves no out-of-date file behind
         $this->flag_oID = array();      // occurrenceIDs that lost a record; deleted in 2nd pass only if no kept MoF or kept association uses them
         $this->used_oID = array();      // occurrenceIDs used by a kept MoF or kept association (filled in 2nd pass); all others are orphans
         $this->orphans = array('lost all its records' => 0, 'already orphaned in the source' => 0);
@@ -486,6 +488,16 @@ class AnalyzeMoF_API
         if(self::mof_problems($rec)) return false;                                                  // rules 1-3
         if(self::is_measurement_deleted(@$rec['measurementID'])) return false;                      // its parent/ancestor was deleted
         return true;
+    }
+    private function remove_old_row_reports()
+    {   // (Dec 8, 2026) remove this resource's earlier deleted-rows and warning-rows files, of any date: each run writes them again only if
+        // it has such rows, so an older one would describe rows this run kept. The debug and references_DOI reports are written every run.
+        foreach(array('deleted_rows', 'warning_rows') as $kind) {
+            foreach((array) glob($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_{$kind}_*.tsv") as $f) {
+                if(!preg_match('/_' . $kind . '_\d{4}-\d{2}-\d{2}\.tsv$/', $f)) continue;
+                if(unlink($f)) echo "\nRemoved the earlier report: [$f]";
+            }
+        }
     }
     private function log_deleted_row($class, $rec)
     {   // (Nov 30, 2026) a MoF or association row the write pass deletes -> neo4j_analyzed/[resource_id]_deleted_rows_[date].tsv, with its reason

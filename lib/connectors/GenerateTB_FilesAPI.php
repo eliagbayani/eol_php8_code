@@ -40,6 +40,12 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $raw_record_file = $this->concept_id ? $this->TB_folder . "/$this->concept_id.record_id" : '';
         $raw_record = ($raw_record_file && is_file($raw_record_file)) ? trim(file_get_contents($raw_record_file)) : '';
         self::initial(); //exit("\ncheck initial...\n");
+        // (Dec 8, 2026) the checkErrors report goes to the dataset's own debug/ folder, e.g. TB_files/23072941_Locomotion/debug/ (was the TB_files/ root)
+        $this->debug_folder = $this->TB_folder; //no concept_id (e.g. legacy DwCA): stays in the TB_files/ root
+        if($this->concept_id) {
+            if($dir = $this->get_dataset_debug_folder($this->concept_id)) $this->debug_folder = $dir;
+            $this->move_old_checkErrors_files($this->concept_id); //old reports in the TB_files/ root
+        }
         // /* Read the DwCA in question:
         $tables = $info['harvester']->tables; // print_r($tables); exit;
         $extensions = array_keys($tables); print_r($extensions); //exit;
@@ -83,7 +89,10 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         }
 
         // $this->archive_builder->finalize(TRUE); //copied template
-        if($this->debug) Functions::start_print_debug($this->debug, $this->concept_id.'_checkErrors', $this->TB_folder);
+        if($this->debug) {
+            Functions::start_print_debug($this->debug, $this->concept_id.'_checkErrors', $this->debug_folder);
+            echo "\ncheckErrors report: [" . $this->checkErrors_file() . "]\n";
+        }
         unset($this->debug);
         $this->zip_TB_folder($this->resource_id); //e.g. TB_files/22943003_Palm_TraitBank.zip
         // "built from" stamp: the processed _TraitBank folder now holds the data of raw version $raw_record
@@ -209,7 +218,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         }
         if($orphans) {
             $warning = "WARNING: $orphans case(s) with a taxonID not in the taxon table, $mofs MoF record(s) not written to Traits.tsv.";
-            echo "\n$warning See checkErrors.txt.\n";
+            echo "\n$warning See " . $this->checkErrors_hint() . ".\n";
             $this->debug["orphan cases: taxonID not in taxon table, MoF not written\n$warning"] = $orphan_debug; //2-line heading in the debug file
         }
         else         echo "\nNo orphan cases.\n";

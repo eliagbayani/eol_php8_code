@@ -1328,6 +1328,34 @@ class ZenodoTraitBankAPI
         }
         return $found[0];
     }
+    function get_dataset_debug_folder($concept_id, $createYN = true)
+    {   // e.g. 23072941 -> [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion/debug
+        // (Dec 8, 2026) each dataset's own folder for debug reports, e.g. {concept_id}_checkErrors_debug_YYYY-MM-DD.txt (was the TB_files/ root)
+        // it is in the raw folder (not *_TraitBank): a fresh Zenodo download only empties input_files/, so debug/ is kept
+        // returns false if the dataset folder can't be resolved, or debug/ can't be created
+        if (!$concept_id || !($arr = $this->get_zenodo_info_using_conceptID($concept_id))) return false;
+        $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->get_dataset_folder_name($concept_id, $arr['title']) . "/debug";
+        if ($createYN && !is_dir($dir)) { @mkdir($dir, 0777, true); @chmod($dir, 0777); } // writable by both the web and the Jenkins containers, same as history_dir()
+        return ($createYN && !is_dir($dir)) ? false : $dir;
+    }
+    function move_old_checkErrors_files($concept_id)
+    {   // (Dec 8, 2026) moves TB_files/{concept_id}_checkErrors_debug_*.txt (old location) into the dataset's debug/ folder
+        // e.g. TB_files/23072941_checkErrors_debug_2026-11-03.txt -> TB_files/23072941_Locomotion/debug/23072941_checkErrors_debug_2026-11-03.txt
+        // a file already in debug/ with the same name is not overwritten: the old one is left in place. Safe to call on every run.
+        // returns the number of files moved
+        $tb_dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files";
+        $old = glob("$tb_dir/{$concept_id}_checkErrors_debug_*.txt") ?: array();
+        if (!$old) return 0;
+        if (!($debug_dir = $this->get_dataset_debug_folder($concept_id))) { echo "\nCannot resolve the debug/ folder of [$concept_id], old checkErrors files not moved\n"; return 0; }
+        $moved = 0;
+        foreach ($old as $file) {
+            $dest = "$debug_dir/" . basename($file);
+            if (file_exists($dest)) { echo "\nAlready in debug/, not moved: [" . basename($file) . "]\n"; continue; }
+            if (rename($file, $dest)) { $moved++; echo "\nMoved: [" . basename($file) . "] -> [" . basename(dirname($debug_dir)) . "/debug/]\n"; }
+            else echo "\nERROR: cannot move [$file] to [$dest]\n";
+        }
+        return $moved;
+    }
     function get_generic_file_path($concept_id, $basename, $processedYN = false)
     {   // e.g. (23067562, 'traits') -> [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23067562_Bioc_and_Natu_Prod/input_files/traits.tsv
         // $basename: file name without extension, e.g. 'traits', 'taxon', 'occurrences' -- finds [basename].tsv or [basename].txt

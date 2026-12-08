@@ -385,14 +385,14 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
 
         if($header_rows) {
             $warning = "ERROR: ".count($header_rows)." header-like row(s) found inside the data of [".basename($file)."]";
-            echo "\n$warning See checkErrors.txt.\n";
+            echo "\n$warning See " . $this->checkErrors_hint() . ".\n";
             $topic = "$warning -- concept_id $concept_id";
             foreach($header_rows as $no => $row) $this->debug[$topic]["line $no"][str_replace("\t", " | ", $row)] = '';
         }
 
         if($blank_values) {
             $warning = "WARNING: ".count($blank_values)." row(s) with a blank measurementValue in [".basename($file)."], not written to Traits.tsv";
-            echo "\n$warning. See checkErrors.txt.\n";
+            echo "\n$warning. See " . $this->checkErrors_hint() . ".\n";
             $topic = "$warning -- concept_id $concept_id";
             foreach($blank_values as $no => $id) $this->debug[$topic]["line $no"]["measurementID: ".($id === '' ? '(blank)' : $id)] = '';
         }
@@ -401,12 +401,25 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $dups = array_filter($lines, fn($a) => count($a) > 1);
         if($dups) {
             $warning = "WARNING: ".count($dups)." duplicate $column value(s) in [".basename($file)."]";
-            echo "\n$warning See checkErrors.txt.\n";
+            echo "\n$warning See " . $this->checkErrors_hint() . ".\n";
             $topic = "$warning -- concept_id $concept_id"; //same text as the screen warning, so it can be searched in the debug file
             foreach($dups as $id => $nos) $this->debug[$topic][$id]["lines: ".implode(", ", $nos)] = '';
         }
         else echo "\nNo duplicate $column in [".basename($file)."]\n";
         return $dups;
+    }
+    function checkErrors_file()
+    {   // (Dec 8, 2026) full path of this run's checkErrors report, as written by Functions::start_print_debug() at the end of GenerateTB_FilesAPI::start()
+        // e.g. [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion/debug/23072941_checkErrors_debug_2026-12-08.txt
+        $folder = @$this->debug_folder ?: $this->TB_folder;
+        return $folder . '/' . $this->concept_id . '_checkErrors_debug_' . date('Y-m-d') . '.txt';
+    }
+    function checkErrors_hint()
+    {   // (Dec 8, 2026) the report's path relative to TB_files/, for on-screen messages
+        // e.g. "[23072941_Locomotion/debug/23072941_checkErrors_debug_2026-12-08.txt]"
+        $file = $this->checkErrors_file();
+        $tb   = rtrim($this->TB_folder, '/') . '/';
+        return '[' . (strpos($file, $tb) === 0 ? substr($file, strlen($tb)) : $file) . ']';
     }
     function get_concept_id_from_resource_id($resource_id)
     {   //resource_id e.g. "23067562_Bioc_and_Natu_Prod_TraitBank"

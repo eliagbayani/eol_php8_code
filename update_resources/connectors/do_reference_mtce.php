@@ -11,6 +11,7 @@ start Oct 23, 2026:
 php do_reference_mtce.php _ '{"task": "prepare_undefined_referenceIDs_list"}'               //steps 1 & 2
     - Step 1: collects the undefined referenceIDs from the latest numbers_UndefinedRefIDs_debug_*.txt file of each dataset (older dates are deleted)
       into undefined_referenceIDs_YYYYMMDD.tsv (referenceID, concept_id). The debug files are then renamed with an x_ prefix.
+      (Dec 8, 2026) The debug files are in each dataset's own debug/ folder, e.g. TB_files/23072529_Algae/debug/ (was the resources folder).
     - Step 2: looks up each referenceID in CrossRef -> undefined_referenceIDs_YYYYMMDD_processed.tsv (referenceID, citation, status).
 php do_reference_mtce.php _ '{"task": "update_References_from_UndefinedRefIDs_files"}'      //steps 3 & 4
     - Step 3: adds the referenceIDs that got a citation (status OK) to our master sources.tsv (identifier, citation). Backup made first.

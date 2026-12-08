@@ -44,7 +44,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $this->debug_folder = $this->TB_folder; //no concept_id (e.g. legacy DwCA): stays in the TB_files/ root
         if($this->concept_id) {
             if($dir = $this->get_dataset_debug_folder($this->concept_id)) $this->debug_folder = $dir;
-            $this->move_old_checkErrors_files($this->concept_id); //old reports in the TB_files/ root
+            $this->move_old_debug_files($this->concept_id, 'checkErrors'); //old reports in the TB_files/ root
         }
         // /* Read the DwCA in question:
         $tables = $info['harvester']->tables; // print_r($tables); exit;

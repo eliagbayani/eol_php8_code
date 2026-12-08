@@ -85,18 +85,23 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         print_r($this->debug['counts']);
 
         $this->archive_builder->finalize(true);
-        Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs');
+        // (Dec 8, 2026) the report goes to the dataset's own debug/ folder, e.g. TB_files/23072529_Algae/debug/ (was the resources folder root);
+        // References Maintenance (ReferenceMaintenanceAPI::get_all_UndefinedRefIDs_files()) reads it there
+        $this->move_old_debug_files($concept_id, 'UndefinedRefIDs'); //old reports in the resources folder root
+        $this->undefined_refs_folder = $this->get_dataset_debug_folder($concept_id) ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); //can't resolve: the old location
+        Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs', $this->undefined_refs_folder);
         $this->undefined_refs_line = self::undefined_refs_summary($concept_id); // (Dec 7, 2026) also printed again at the very end of the run
         echo "\n" . $this->undefined_refs_line . "\n";
     }
     private function undefined_refs_summary($concept_id)
     {   /* (Dec 7, 2026) one line: how many referenceID / source / contributor values of this run are not in the master sources.tsv
            (exact match), i.e. the candidates for the unmappable list, and the file that lists them, e.g.
-           "37 identifiers not in the master sources.tsv: see [.../23073330_UndefinedRefIDs_debug_2026-12-07.txt]" */
+           "37 identifiers not in the master sources.tsv: see [.../TB_files/23073330_Botany_Lite/debug/23073330_UndefinedRefIDs_debug_2026-12-07.txt]" */
         $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
         $real = array_values(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
         $na   = count($ids) - count($real); // placeholders such as #N/A: not candidates
-        $file = CONTENT_RESOURCE_LOCAL_PATH . $concept_id . "_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
+        $folder = @$this->undefined_refs_folder ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); // (Dec 8, 2026) the dataset's debug/ folder, set in convert_2DwCA()
+        $file = "$folder/{$concept_id}_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
         if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv"
                        . (is_file($file) ? " (the file [$file] is from an earlier run today)" : '');
         $line = number_format(count($real)) . " identifier" . (count($real) == 1 ? '' : 's') . " not in the master sources.tsv";

@@ -529,9 +529,20 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
     }
 
     private function get_all_UndefinedRefIDs_files()
-    {   // e.g. 23073097_UndefinedRefIDs_debug_2026-10-19.txt
+    {   // e.g. TB_files/23073097_Reef_Dwel/debug/23073097_UndefinedRefIDs_debug_2026-10-19.txt
+        // (Dec 8, 2026) they are in each dataset's debug/ folder (ZenodoTraitBankAPI::get_dataset_debug_folder()), was the resources folder root.
+        // Any still in the root (e.g. made before this change) are moved into debug/ first. The x_ prefix (already read) is not matched,
+        // and delete_and_leave_only_the_latest_dates() / save_unique_referenceIDs_2tsv() work in the file's own folder (dirname).
+        foreach(glob(CONTENT_RESOURCE_LOCAL_PATH . "*_UndefinedRefIDs_debug_*.txt") ?: array() as $path) {
+            if(preg_match("/^(?:x_)?(\d+)_UndefinedRefIDs_debug_/", basename($path), $arr)) $concept_ids[$arr[1]] = '';
+        }
+        foreach(array_keys($concept_ids ?? array()) as $concept_id) $this->move_old_debug_files($concept_id, 'UndefinedRefIDs');
+
         $paths = array();
-        foreach(glob(CONTENT_RESOURCE_LOCAL_PATH . "*_UndefinedRefIDs_debug_*.txt") as $path) {
+        foreach(glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/*/debug/*_UndefinedRefIDs_debug_*.txt") ?: array() as $path) {
+            if(preg_match("/^\d+_UndefinedRefIDs_debug_.*\.txt$/", basename($path))) $paths[] = $path;
+        }
+        foreach(glob(CONTENT_RESOURCE_LOCAL_PATH . "*_UndefinedRefIDs_debug_*.txt") ?: array() as $path) { // couldn't be moved (e.g. dataset folder not found): still read
             if(preg_match("/^\d+_UndefinedRefIDs_debug_.*\.txt$/", basename($path))) $paths[] = $path;
         }
         return $paths;

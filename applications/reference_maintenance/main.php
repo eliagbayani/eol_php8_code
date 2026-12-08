@@ -4,7 +4,8 @@ namespace php_active_record;
    http://localhost:81/eol_php8_code/applications/reference_maintenance/main.php
    The command line keeps working as before; this page runs the same tasks:
    - Status: our master sources.tsv (references.tsv before Nov 27, 2026) vs Zenodo's latest version (References, concept 22776838), the unmappable list
-   - Reports (no password): compare_master_with_zenodo, sync_unmappable_identifiers_with_datasets (dry run),
+   - Reports (no password): compare_master_with_zenodo, sync_unmappable_identifiers_with_datasets (dry run: [Check the unmappable list against the datasets],
+     every ID with the datasets that cite it),
      sync_zenodo_references (dry run), utility_report_duplicate_identifiers_from_master
    - Changes (the maintenance tools password, TERMS_MTCE_PASSWORD in config/environments/<env>.php, + a confirm box):
      sync_unmappable_identifiers_with_datasets, sync_zenodo_references, upload_file_toZenodo ("publish": 1)
@@ -95,6 +96,21 @@ function command_boxes($text)
         $h .= "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($cmd) . "</code></div>";
     return $h;
 }
+function ids_table($ids)
+{   // (Dec 8, 2026) every ID of the unmappable-list check, with the datasets that cite it: the changes first (remove, add, to master), then the ones kept
+    if(!$ids) return '';
+    $order = array('remove' => 0, 'add' => 1, 'to master' => 2, 'keep' => 3);
+    usort($ids, fn($a, $b) => $order[$a['action']] <=> $order[$b['action']]); // usort is stable in PHP 8: list order kept within each action
+    $n = array_count_values(array_column($ids, 'action'));
+    $h = "<p><b>Every ID</b> (" . number_format(count($ids)) . "): " . implode(", ", array_map(fn($a) => number_format($n[$a]) . " $a", array_keys(array_intersect_key($order, $n)))) . "</p>"
+       . "<div class='ids'><table class='ids'><tr><th>Action</th><th>Identifier</th><th>Why</th><th>Datasets that cite it</th></tr>";
+    foreach($ids as $r) {
+        $by = array(); foreach($r['datasets'] as $c => $title) $by[] = h($title !== '' ? $title : 'untitled') . " <small>(" . h($c) . ")</small>";
+        $h .= "<tr class='" . ($r['action'] == 'keep' ? '' : 'change') . "'><td>" . h($r['action']) . "</td><td class='id'>" . h($r['id']) . "</td><td>" . h($r['reason']) . "</td><td>"
+            . ($by ? implode("<br>", $by) : "<span class='bad'>none</span>") . "</td></tr>";
+    }
+    return $h . "</table></div>";
+}
 function log_box($log, $open = false) { return "<details" . ($open ? " open" : "") . "><summary>Full log</summary><pre>" . h($log) . "</pre></details>"; }
 function files_in_log($log)
 {   // [Download] links for the report files the task wrote (the ones named in its output)
@@ -160,9 +176,9 @@ function master_file()
 }
 $n_datasets   = dataset_folders();
 $has_master   = (bool) master_file();
-$dataset_acts = array('datasets' => 'Check all datasets against Zenodo', 'processed' => 'Check all processed datasets', 'missing' => 'Find missing references (preview)', 'missing_apply' => 'Find missing references');
+$dataset_acts = array('datasets' => 'Check all datasets against Zenodo', 'processed' => 'Check all processed datasets', 'missing' => 'Check the unmappable list against the datasets (preview)', 'missing_apply' => 'Update the unmappable list');
 $master_acts  = array('compare' => 'Compare our master with Zenodo', 'zenodo_changes' => 'Check Zenodo for changes (preview)', 'zenodo_changes_apply' => 'Check Zenodo for changes',
-                      'duplicates' => 'List duplicate references', 'missing' => 'Find missing references (preview)', 'missing_apply' => 'Find missing references');
+                      'duplicates' => 'List duplicate references', 'missing' => 'Check the unmappable list against the datasets (preview)', 'missing_apply' => 'Update the unmappable list');
 
 $action = $_POST['action'] ?? '';
 $out = '';
@@ -289,6 +305,7 @@ elseif($action == 'missing') {
         else $out .= "<p>Do you want to update the unmappable list?</p>" . change_form('missing_apply', 'Update the unmappable list',
                      "Update the unmappable list now? (A backup is made first.)", array(),
                      "<label><input type='checkbox' name='crossref' value='1'> look up the new IDs in CrossRef first (those found go to the master)</label><br>");
+        $out .= ids_table($ret['ids'] ?? array());
     }
     $out .= log_box($log);
 }
@@ -317,7 +334,8 @@ elseif($action == 'missing_apply') {
         [$ret, $log] = run_task(array('task' => 'sync_unmappable_identifiers_with_datasets', 'crossref_YN' => empty($_POST['crossref']) ? 0 : 1));
         if($ret === false || $ret === null) $out .= "<p class='bad'><b>The update could not run.</b> See the log.</p>";
         else $out .= "<p class='good'><b>Done:</b> " . number_format($ret['added']) . " ID(s) added to the unmappable list, " . number_format($ret['to_master'])
-                   . " added to the master (CrossRef), " . number_format($ret['removed_in_master'] + $ret['removed_not_cited']) . " removed.</p>";
+                   . " added to the master (CrossRef), " . number_format($ret['removed_in_master'] + $ret['removed_not_cited']) . " removed.</p>"
+                   . ids_table($ret['ids'] ?? array());
         $out .= files_in_log($log) . log_box($log);
     }
 }
@@ -424,6 +442,12 @@ $st = status(); // after any change, so it shows the new state
     table.status td { border: none; padding: 2px 10px 2px 0; }
     .cmd { margin: 4px 0; padding: 6px; background: #f4f4f4; border: 1px solid #ddd; font-size: 13px; word-break: break-all; }
     .cmd button { margin-right: 6px; }
+    div.ids { max-height: 500px; overflow: auto; margin: 6px 0; } /* (Dec 8, 2026) the unmappable-list check: every ID with its datasets */
+    table.ids { border-collapse: collapse; font-size: 13px; }
+    table.ids th, table.ids td { border: 1px solid #ccc; padding: 3px 6px; }
+    table.ids th { background: #eee; position: sticky; top: 0; }
+    table.ids tr.change td:first-child { font-weight: bold; }
+    table.ids td.id { word-break: break-all; max-width: 420px; }
     details.section > summary { cursor: pointer; } /* e.g. "Data Manager files": hidden until its title is clicked; a click again hides it */
 </style>
 <script>
@@ -469,7 +493,7 @@ function copyCmd(btn) {
             <?php if($has_master): // these 4 need our local master (sources.tsv) ?>
             <button type="submit" name="action" value="compare">Compare our master with Zenodo</button>
             <?php if($n_datasets): ?>
-            <button type="submit" name="action" value="missing">Find missing references (preview)</button>
+            <button type="submit" name="action" value="missing">Check the unmappable list against the datasets (preview)</button>
             <?php endif; ?>
             <button type="submit" name="action" value="zenodo_changes">Check Zenodo for changes (preview)</button>
             <button type="submit" name="action" value="duplicates">List duplicate references</button>
@@ -479,14 +503,14 @@ function copyCmd(btn) {
             <span class="wait"> This can take a few minutes. Working<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
         <?php if($has_master): ?>
-        <small><?php echo $n_datasets ? '"Find missing references" and "Check Zenodo for changes" show' : '"Check Zenodo for changes" shows' ?> a preview first; the button to apply it appears below the preview.</small>
+        <small><?php echo $n_datasets ? '"Check the unmappable list against the datasets" and "Check Zenodo for changes" show' : '"Check Zenodo for changes" shows' ?> a preview first; the button to apply it appears below the preview.</small>
         <?php else: ?>
         <small class="bad">This server doesn't have our master (sources.tsv) yet, so the reports that use it aren't shown: [Compare our master with Zenodo],
-        <?php if($n_datasets) echo "[Find missing references], " ?>[Check Zenodo for changes] and [List duplicate references].
+        <?php if($n_datasets) echo "[Check the unmappable list against the datasets], " ?>[Check Zenodo for changes] and [List duplicate references].
         [Download Sources from Zenodo] gets Zenodo's latest version as our master; they appear after that.</small>
         <?php endif; ?>
         <?php if(!$n_datasets) echo "<br><small class='bad'>This server doesn't have the TraitBank datasets (in TB_files/), so the reports that read them aren't shown: "
-            . "[Check all datasets against Zenodo], [Check all processed datasets] and [Find missing references]. Run them where the datasets are.</small>"; ?>
+            . "[Check all datasets against Zenodo], [Check all processed datasets] and [Check the unmappable list against the datasets]. Run them where the datasets are.</small>"; ?>
     </td></tr>
 
     <tr><td><b>Publish our master to Zenodo</b> (can't be undone)<br>

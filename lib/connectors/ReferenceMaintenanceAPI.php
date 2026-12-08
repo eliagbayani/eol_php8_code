@@ -17,6 +17,7 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
 {
+    private $cited_dataset_titles = array(); // (Dec 8, 2026) concept_id => title of the datasets read by get_cited_ids_from_datasets()
     function __construct($param) {
         $this->param = $param; print_r($param);
         $this->download_options = array('resource_id' => 'neo4j_tb', 'cache' => 1, 'download_wait_time' => 1000000, 'expire_seconds' => 60*60*24*1, 'timeout' => 60*3, 'download_attempts' => 1, 'delay_in_minutes' => 1);
@@ -107,7 +108,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             // /* One step, reading the datasets directly: add the cited IDs (/referenceID or /source) the master doesn't have; remove those now in the master
             //    or no longer cited. Optional "crossref_YN": 1 (look the new ones up in CrossRef first), "dry_run_YN": 1 (report only)
             $ret = $result = self::sync_unmappable_identifiers_with_datasets(null, !empty($this->param['dry_run_YN']), !empty($this->param['crossref_YN']));
-            if($ret !== false) echo "\nSync result: " . json_encode($ret) . "\n";
+            if($ret !== false) echo "\nSync result: " . json_encode(array_diff_key($ret, array('ids' => ''))) . "\n"; // counts only; every ID is listed above
             // */
         }
 
@@ -813,7 +814,9 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         - $dry_run: report only, change nothing
         Stops and changes nothing if a dataset's local copy is missing or older than Zenodo's latest version.
         Backup first; a record of every added/removed row is saved (unmappable_identifiers_sync_<date>.tsv); both files are copied to the GitHub folder.
-        Returns array('added', 'to_master', 'removed_in_master', 'removed_not_cited'), or false. */
+        (Dec 8, 2026) Lists every ID (on the list, or to add) with the datasets that cite it, in the output and in the result's 'ids'
+        (array of array('id', 'action' = keep|remove|add|to master, 'reason', 'datasets' = array(concept_id => title))).
+        Returns array('added', 'to_master', 'removed_in_master', 'removed_not_cited', 'ids'), or false. */
         $tsv = $tsv ?? CONTENT_RESOURCE_LOCAL_PATH . "unmappable_identifiers.tsv";
         if(($cited = self::get_cited_ids_from_datasets()) === false) return false;
         if(!($references_tsv = $this->get_generic_file_path($this->main_datasets['References_conceptID'], 'sources', false))) { echo "\nERROR: No sources.tsv\n"; return false; }
@@ -825,17 +828,20 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             if($identifier != '' && $full_reference != '') $mapped[$identifier] = '';
         }
 
+        // the datasets that cite an ID: array(concept_id => title)
+        $cited_by = function($id) use ($cited) { $r = array(); foreach(array_keys($cited[$id] ?? array()) as $c) $r[$c] = $this->cited_dataset_titles[$c] ?? ''; return $r; };
         // the list now: keep, or remove (in the master / not cited any more)
         $header = "identifier\tstatus\tcitation"; $keep = array(); $existing = array(); $removed = array(); // $removed: array(line, reason)
+        $ids = array(); // every ID, for the report
         if(is_file($tsv)) {
             foreach(file($tsv, FILE_IGNORE_NEW_LINES) as $line_no => $line) {
                 if($line_no == 0) { $header = $line; continue; }
                 if(trim($line) == '') continue;
                 $id = trim(explode("\t", $line)[0]);
                 $existing[$id] = '';
-                if(isset($mapped[$id]))     $removed[] = array($line, 'now in the master');
-                elseif(!isset($cited[$id])) $removed[] = array($line, 'no dataset cites it any more');
-                else                        $keep[] = $line;
+                if(isset($mapped[$id]))     { $removed[] = array($line, 'now in the master');            $ids[] = array('id' => $id, 'action' => 'remove', 'reason' => 'now in the master'); }
+                elseif(!isset($cited[$id])) { $removed[] = array($line, 'no dataset cites it any more'); $ids[] = array('id' => $id, 'action' => 'remove', 'reason' => 'no dataset cites it any more'); }
+                else                        { $keep[] = $line;                                           $ids[] = array('id' => $id, 'action' => 'keep',   'reason' => 'still cited, not in the master'); }
             }
         }
         // to add: cited, not in the master, not on the list yet
@@ -863,8 +869,17 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "To remove, no dataset cites them any more: " . number_format($ret['removed_not_cited']) . "\n";
         echo "To add, cited but not in the master: " . number_format(count($new_rows)) . "\n";
         if($crossref) echo "To add to the master, found in CrossRef: " . number_format(count($master_rows)) . "\n";
-        foreach(array_slice($removed, 0, 10) as [$line, $why]) echo "    remove: " . mb_substr(trim(explode("\t", $line)[0]), 0, 120) . "  ($why)\n";
-        foreach(array_slice(array_keys($to_add), 0, 10) as $id) echo "    add:    " . mb_substr($id, 0, 120) . "  (" . implode(", ", $to_add[$id]) . ")\n";
+        foreach($to_add as $id => $concept_ids) {
+            $found = str_starts_with($status_of[$id], 'found in CrossRef');
+            $ids[] = array('id' => $id, 'action' => $found ? 'to master' : 'add', 'reason' => $status_of[$id] == 'Not in master' ? 'cited but not in the master' : $status_of[$id]);
+        }
+        foreach($ids as &$r) $r['datasets'] = $cited_by($r['id']); unset($r);
+        $ret['ids'] = $ids;
+        if($ids) echo "\nEvery ID, with the datasets that cite it:\n";
+        foreach($ids as $r) {
+            $by = array(); foreach($r['datasets'] as $c => $title) $by[] = "$c \"$title\"";
+            echo "    " . str_pad($r['action'] . ":", 10) . " " . $r['id'] . "  ({$r['reason']})  cited by: " . ($by ? implode(", ", $by) : "none") . "\n";
+        }
         $final = count($keep) + count($new_rows);
         echo "List rows: " . number_format(count($existing)) . " -> " . number_format($final) . ($dry_run ? " (after the sync)" : '') . "\n";
         if($dry_run) return $ret;
@@ -919,6 +934,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             $datasets[$rec['concept_id']] = array('record_id' => $rec['record_id'], 'title' => $rec['title']);
         }
         fclose($fh);
+        $this->cited_dataset_titles = array_map(fn($d) => $d['title'], $datasets); // (Dec 8, 2026) for the per-ID report
         echo "\nTraitBank datasets to check: " . count($datasets) . "\n";
 
         // 2. every local copy must be there and be Zenodo's latest version

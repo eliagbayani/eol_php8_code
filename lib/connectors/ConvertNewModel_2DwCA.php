@@ -85,7 +85,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         print_r($this->debug['counts']);
 
         $this->archive_builder->finalize(true);
-        // (Dec 8, 2026) the report goes to the dataset's own debug/ folder, e.g. TB_files/23072529_Algae/debug/ (was the resources folder root);
+        // (Dec 8, 2026) the report goes to the dataset's own debug/ folder, e.g. TB_files/23072529_Algae_TraitBank/debug/ (was the resources folder root);
         // References Maintenance (ReferenceMaintenanceAPI::get_all_UndefinedRefIDs_files()) reads it there
         $this->move_old_debug_files($concept_id, 'UndefinedRefIDs'); //old reports in the resources folder root
         $this->undefined_refs_folder = $this->get_dataset_debug_folder($concept_id) ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); //can't resolve: the old location
@@ -96,7 +96,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
     private function undefined_refs_summary($concept_id)
     {   /* (Dec 7, 2026) one line: how many referenceID / source / contributor values of this run are not in the master sources.tsv
            (exact match), i.e. the candidates for the unmappable list, and the file that lists them, e.g.
-           "37 identifiers not in the master sources.tsv: see [.../TB_files/23073330_Botany_Lite/debug/23073330_UndefinedRefIDs_debug_2026-12-07.txt]" */
+           "37 identifiers not in the master sources.tsv: see [.../TB_files/23073330_Botany_Lite_TraitBank/debug/23073330_UndefinedRefIDs_debug_2026-12-07.txt]" */
         $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
         $real = array_values(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
         $na   = count($ids) - count($real); // placeholders such as #N/A: not candidates

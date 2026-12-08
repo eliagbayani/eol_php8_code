@@ -26,7 +26,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $dir = $this->TB_folder . "/$this->resource_id"; 
         if(!is_dir($dir)) mkdir($dir);
         else {
-            self::empty_folder_keep_analyzed($dir); echo "\n emptied (neo4j_analyzed/ kept): [$dir]\n"; // (Dec 7, 2026) was recursive_rmdir + mkdir
+            self::empty_folder_keep_analyzed($dir); echo "\n emptied (neo4j_analyzed/ and debug/ kept): [$dir]\n"; // (Dec 7, 2026) was recursive_rmdir + mkdir
         }
         $extensions = array('taxon', 'mof', 'occurrence', 'association');
         mkdir("$dir/temp/");
@@ -40,7 +40,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $raw_record_file = $this->concept_id ? $this->TB_folder . "/$this->concept_id.record_id" : '';
         $raw_record = ($raw_record_file && is_file($raw_record_file)) ? trim(file_get_contents($raw_record_file)) : '';
         self::initial(); //exit("\ncheck initial...\n");
-        // (Dec 8, 2026) the checkErrors report goes to the dataset's own debug/ folder, e.g. TB_files/23072941_Locomotion/debug/ (was the TB_files/ root)
+        // (Dec 8, 2026) the checkErrors report goes to the dataset's own debug/ folder, e.g. TB_files/23072941_Locomotion_TraitBank/debug/ (was the TB_files/ root)
         $this->debug_folder = $this->TB_folder; //no concept_id (e.g. legacy DwCA): stays in the TB_files/ root
         if($this->concept_id) {
             if($dir = $this->get_dataset_debug_folder($this->concept_id)) $this->debug_folder = $dir;

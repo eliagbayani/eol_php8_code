@@ -1329,29 +1329,40 @@ class ZenodoTraitBankAPI
         return $found[0];
     }
     function get_dataset_debug_folder($concept_id, $createYN = true)
-    {   // e.g. 23072941 -> [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion/debug
+    {   // e.g. 23072941 -> [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion_TraitBank/debug
         // (Dec 8, 2026) each dataset's own folder for debug reports:
         //   {concept_id}_checkErrors_debug_YYYY-MM-DD.txt     (generate_TB_files; was the TB_files/ root)
         //   {concept_id}_UndefinedRefIDs_debug_YYYY-MM-DD.txt (convert_new_model_2DwCA; was the resources folder root), and its x_ copies after References Maintenance reads it
-        // it is in the raw folder (not *_TraitBank): a fresh Zenodo download only empties input_files/, so debug/ is kept
+        // it is in the processed *_TraitBank folder, next to analyze_MoF's neo4j_analyzed/ (the raw folder holds Zenodo's files only).
+        // generate_TB_files empties *_TraitBank on each run but keeps debug/ (empty_folder_keep_analyzed()), and its zip leaves debug/ out (zip_TB_folder()).
+        // Briefly (Dec 8, 2026) it was the raw folder's debug/: move_old_debug_files() moves those reports here.
         // returns false if the dataset folder can't be resolved, or debug/ can't be created
         if (!$concept_id || !($arr = $this->get_zenodo_info_using_conceptID($concept_id))) return false;
-        $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->get_dataset_folder_name($concept_id, $arr['title']) . "/debug";
+        $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->get_dataset_folder_name($concept_id, $arr['title']) . "_TraitBank/debug";
         if ($createYN && !is_dir($dir)) { @mkdir($dir, 0777, true); @chmod($dir, 0777); } // writable by both the web and the Jenkins containers, same as history_dir()
         return ($createYN && !is_dir($dir)) ? false : $dir;
     }
     function move_old_debug_files($concept_id, $kind)
     {   // (Dec 8, 2026) moves a dataset's debug reports from their old location into its debug/ folder (get_dataset_debug_folder())
         // $kind 'checkErrors':     TB_files/{concept_id}_checkErrors_debug_*.txt
-        //       e.g. TB_files/23072941_checkErrors_debug_2026-11-03.txt -> TB_files/23072941_Locomotion/debug/
+        //       e.g. TB_files/23072941_checkErrors_debug_2026-11-03.txt -> TB_files/23072941_Locomotion_TraitBank/debug/
         // $kind 'UndefinedRefIDs': [resources]/{concept_id}_UndefinedRefIDs_debug_*.txt and x_{concept_id}_UndefinedRefIDs_debug_*.txt
-        //       e.g. 23072529_UndefinedRefIDs_debug_2026-12-06.txt -> TB_files/23072529_Algae/debug/
+        //       e.g. 23072529_UndefinedRefIDs_debug_2026-12-06.txt -> TB_files/23072529_Algae_TraitBank/debug/
+        // both kinds: also from the raw folder's debug/ (their home for a few hours on Dec 8, 2026), e.g. TB_files/23072529_Algae/debug/;
+        //       that folder is removed once empty
         // a file already in debug/ with the same name is not overwritten: the old one is left in place. Safe to call on every run.
         // returns the number of files moved
         $roots = array('checkErrors' => rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files", 'UndefinedRefIDs' => rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'));
         if (!($root = @$roots[$kind])) { echo "\nmove_old_debug_files(): unknown kind [$kind]\n"; return 0; }
-        $old = glob("$root/{$concept_id}_{$kind}_debug_*.txt") ?: array();
-        if ($kind == 'UndefinedRefIDs') $old = array_merge($old, glob("$root/x_{$concept_id}_{$kind}_debug_*.txt") ?: array()); // already read by References Maintenance
+        $old_dirs = array($root);
+        foreach (glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/{$concept_id}_*/debug", GLOB_ONLYDIR) ?: array() as $d) {
+            if (substr(basename(dirname($d)), -10) !== '_TraitBank') $old_dirs[] = $d; // raw folder's debug/
+        }
+        $old = array();
+        foreach ($old_dirs as $d) {
+            $old = array_merge($old, glob("$d/{$concept_id}_{$kind}_debug_*.txt") ?: array());
+            if ($kind == 'UndefinedRefIDs') $old = array_merge($old, glob("$d/x_{$concept_id}_{$kind}_debug_*.txt") ?: array()); // already read by References Maintenance
+        }
         if (!$old) return 0;
         if (!($debug_dir = $this->get_dataset_debug_folder($concept_id))) { echo "\nCannot resolve the debug/ folder of [$concept_id], old $kind files not moved\n"; return 0; }
         $moved = 0;
@@ -1361,6 +1372,7 @@ class ZenodoTraitBankAPI
             if (rename($file, $dest)) { $moved++; echo "\nMoved: [" . basename($file) . "] -> [" . basename(dirname($debug_dir)) . "/debug/]\n"; }
             else echo "\nERROR: cannot move [$file] to [$dest]\n";
         }
+        foreach (array_slice($old_dirs, 1) as $d) @rmdir($d); // the raw folder's debug/, only if now empty (it may still hold the other kind)
         return $moved;
     }
     function get_generic_file_path($concept_id, $basename, $processedYN = false)
@@ -1531,11 +1543,12 @@ class ZenodoTraitBankAPI
     }
     public static function empty_folder_keep_analyzed($dir)
     {   // (Dec 7, 2026) empties a dataset folder (TB_files/X_TraitBank, TB_files_from_DwCA/X_TraitBank) but keeps its neo4j_analyzed/ (analyze_MoF's reports)
+        // (Dec 8, 2026) and its debug/ (checkErrors and UndefinedRefIDs reports, see get_dataset_debug_folder())
         $dir = rtrim((string) $dir, '/');
         if($dir === '' || !is_dir($dir)) return;
         foreach(glob("$dir/{,.}*", GLOB_BRACE) as $path) {
             $b = basename($path);
-            if($b == '.' || $b == '..' || $b == 'neo4j_analyzed') continue;
+            if($b == '.' || $b == '..' || $b == 'neo4j_analyzed' || $b == 'debug') continue;
             if(is_dir($path)) recursive_rmdir($path);
             else unlink($path);
         }

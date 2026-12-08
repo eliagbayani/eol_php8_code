@@ -410,13 +410,13 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
     }
     function checkErrors_file()
     {   // (Dec 8, 2026) full path of this run's checkErrors report, as written by Functions::start_print_debug() at the end of GenerateTB_FilesAPI::start()
-        // e.g. [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion/debug/23072941_checkErrors_debug_2026-12-08.txt
+        // e.g. [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/23072941_Locomotion_TraitBank/debug/23072941_checkErrors_debug_2026-12-08.txt
         $folder = @$this->debug_folder ?: $this->TB_folder;
         return $folder . '/' . $this->concept_id . '_checkErrors_debug_' . date('Y-m-d') . '.txt';
     }
     function checkErrors_hint()
     {   // (Dec 8, 2026) the report's path relative to TB_files/, for on-screen messages
-        // e.g. "[23072941_Locomotion/debug/23072941_checkErrors_debug_2026-12-08.txt]"
+        // e.g. "[23072941_Locomotion_TraitBank/debug/23072941_checkErrors_debug_2026-12-08.txt]"
         $file = $this->checkErrors_file();
         $tb   = rtrim($this->TB_folder, '/') . '/';
         return '[' . (strpos($file, $tb) === 0 ? substr($file, strlen($tb)) : $file) . ']';
@@ -436,7 +436,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $destination = "$TB_folder/$resource_id.zip";
         if(!is_dir($source)) { echo "\nERROR: folder not found [$source]\n"; return false; }
         if(file_exists($destination)) unlink($destination);
-        $cmd = "cd " . escapeshellarg($TB_folder) . " && zip -rq " . escapeshellarg("$resource_id.zip") . " " . escapeshellarg($resource_id) . " -x " . escapeshellarg("$resource_id/temp/*") . " " . escapeshellarg("$resource_id/neo4j_analyzed/*"); // (Dec 7, 2026) analyze_MoF's reports aren't zipped
+        $cmd = "cd " . escapeshellarg($TB_folder) . " && zip -rq " . escapeshellarg("$resource_id.zip") . " " . escapeshellarg($resource_id) . " -x " . escapeshellarg("$resource_id/temp/*") . " " . escapeshellarg("$resource_id/neo4j_analyzed/*") . " " . escapeshellarg("$resource_id/debug/*"); // (Dec 7, 2026) analyze_MoF's reports aren't zipped; (Dec 8, 2026) nor the debug/ reports
         shell_exec($cmd);
         if(file_exists($destination)) { echo "\nZip created: [$destination]\n"; return $destination; }
         echo "\nERROR: zip not created [$destination]\n";

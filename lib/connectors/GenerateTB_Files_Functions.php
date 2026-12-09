@@ -213,7 +213,22 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $occur_info = $taxon_main['occurrences']; // print_r($occur_info);
         $taxonKey = $taxon_info['taxonKey'];
 
+        // (Dec 9, 2026) association rows: written like trait rows below, with measurementID = associationID, measurementType = associationType,
+        // an empty measurementValue and the 3 target columns. Their occurrence row is not a MoF row, so they are added to $measurements.
         $measurements = $taxon_main['mof'];
+        foreach(@$taxon_main['associations'] ?: array() as $a) {
+            if(!($target = $this->get_association_target((string) @$a['targetOccurrenceID']))) {
+                @$this->debug['associations not written']['target occurrence or its taxon not found'][$a['associationID']] = '';
+                continue;
+            }
+            $m = $a;
+            $m['measurementID'] = $a['associationID'];
+            $m['measurementType'] = (string) @$a['associationType'];
+            $m['measurementValue'] = '';
+            foreach(array('associationID', 'associationType', 'targetOccurrenceID') as $c) unset($m[$c]);
+            $measurements[] = array_merge($m, $target);
+            @$this->debug_counts['association rows written to Traits.tsv']++;
+        }
         foreach($measurements as $m) { //print_r($m); exit;
             /*Array(
                 [measurementID] => 36ddcab4209404ea8e04ab43387d04b8_10088_6943_ENV
@@ -233,6 +248,15 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
 
             // /* version 2
             $headers = self::get_headers($this->concept_id, 'traits'); //print_r($headers); exit("\nelix 2\n");
+            // (Dec 9, 2026) a dataset with associations: the 3 target columns, after measurementType if traits.tsv doesn't have them.
+            // On every row (blank on trait rows), so all rows have the same columns as the header row.
+            if(@$this->with_associationsYN) {
+                $after = 'measurementType';
+                foreach(array('targetTaxonID', 'targetScientificName', 'targetTaxonKey') as $c) {
+                    if(!in_array($c, $headers)) $headers = $this->insert_array($headers, $c, $after);
+                    $after = $c;
+                }
+            }
 
             // /* working OK but decided not to show old_taxonKey in Traits.tsv
             if($this->with_old_taxonKey_valuesYN) {

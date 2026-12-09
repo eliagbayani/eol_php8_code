@@ -79,6 +79,12 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         // step 2: do the data chain linkup
         $tbl = "http://rs.tdwg.org/dwc/terms/taxon";                if($meta = @$tables[$tbl][0]) self::process_table($meta, 'data_chain_linkup');
 
+        if(@$this->with_associationsYN) { // (Dec 9, 2026)
+            echo "\nAssociation rows written to Traits.tsv: " . (int) @$this->debug_counts['association rows written to Traits.tsv'];
+            $n = 0; foreach(@$this->debug['associations not written'] ?: array() as $rows) $n += count($rows);
+            echo "\nAssociations not written: $n" . ($n ? " (see " . $this->checkErrors_hint() . ")" : '') . "\n";
+        }
+
         // step 2.1: report occurrences whose taxonID is not in the taxon table -- their MoF records were not written
         self::check_orphan_occurrences();
 
@@ -128,6 +134,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
             if($what == 'buildup_taxon') self::buildup_taxon($rec);
             if($what == 'buildup_occurrence') self::buildup_occurrence($rec);
             if($what == 'buildup_mof') self::buildup_mof($rec);
+            if($what == 'buildup_association') self::buildup_association($rec);
             if($what == 'data_chain_linkup') {
                 $this->taxon_compiled = self::data_chain_linkup($rec); //print_r($this->taxon_compiled);
                 self::write_input_files($this->taxon_compiled, $rec['taxonID']);
@@ -195,7 +202,18 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
             // echo("\nIt happnes: diff totals for mof [".count($mof_info)."] and occurrence [".count($occur_info)."].\n");
         }*/
 
-        $final[$taxonID] = array('taxon' => $taxon_info, 'occurrences' => $occur_info, 'mof' => $mof_info);
+        // /* associations (Dec 9, 2026): the associations whose source occurrence is one of this taxon's occurrences
+        $assoc_info = array();
+        if($occurrenceIDs = @$this->info_taxonID_occurrenceIDs[$taxonID]) {
+            foreach($occurrenceIDs as $occurrenceID) {
+                foreach(@$this->info_occurrenceID_associationIDs[$occurrenceID] ?: array() as $associationID) {
+                    if($a = self::retrieve_data($associationID, 'association')) $assoc_info[] = $a;
+                }
+            }
+        }
+        // */
+
+        $final[$taxonID] = array('taxon' => $taxon_info, 'occurrences' => $occur_info, 'mof' => $mof_info, 'associations' => $assoc_info);
         return $final;
     }
     private function check_orphan_occurrences()
@@ -343,6 +361,32 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $arr = array();
         $arr = json_encode($rec);
         self::save2json($occurrenceID, $arr, 'mof');        
+    }
+    private function buildup_association($rec)
+    {   // (Dec 9, 2026) association.tab of a TB_dwca: made by ConvertNewModel_2DwCA.php from the Traits.tsv rows with targetTaxonID.
+        // Written back to Traits.tsv as association rows by write_Traits_input_file() (target columns: targetTaxonID, targetScientificName, targetTaxonKey).
+        /*Array(
+            [associationID] => assoc_1
+            [occurrenceID] => 0c90b41e692935f1c2df66ee36c3dfe4
+            [associationType] => http://purl.obolibrary.org/obo/RO_0002454
+            [targetOccurrenceID] => 5d41402abc4b2a76b9719d911017c592
+            [source] => https://doi.org/...
+        )*/
+        $associationID = @$rec['associationID'];
+        $occurrenceID = @$rec['occurrenceID'];
+        if((string) $associationID === '' || (string) $occurrenceID === '') { @$this->debug['associations not written']['no associationID or occurrenceID'][json_encode($rec)] = ''; return; }
+        self::save2json($associationID, $rec, 'association');
+        $this->info_occurrenceID_associationIDs[$occurrenceID][] = $associationID;
+        $this->with_associationsYN = true;
+    }
+    function get_association_target($targetOccurrenceID)
+    {   // (Dec 9, 2026) target occurrence -> its taxon -> array(targetTaxonID, targetScientificName, targetTaxonKey); false if not found
+        $occur = self::retrieve_data($targetOccurrenceID, 'occurrence');
+        if(is_string($occur)) $occur = json_decode($occur, true); //buildup_occurrence() saves it json-encoded twice
+        if(!($taxonID = @$occur['taxonID'])) return false;
+        if(!($taxon = self::retrieve_data($taxonID, 'taxon'))) return false;
+        if((string) @$taxon['source_taxonID'] === '') return false;
+        return array('targetTaxonID' => $taxon['source_taxonID'], 'targetScientificName' => (string) @$taxon['scientificName'], 'targetTaxonKey' => (string) @$taxon['taxonKey']);
     }
     private function save2json($id, $arr, $extension)
     {

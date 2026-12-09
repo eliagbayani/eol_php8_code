@@ -21,6 +21,8 @@ Parameters:
     "publish"      optional: 1 = publish now (CANNOT be undone); default 0 = stop at a draft.
     "dry_run"      optional: 1 = only check and say what would be done; nothing is changed on Zenodo.
     "filename"     optional: the file's name on Zenodo; default the name of "file". The file with this name is replaced.
+    "also_files"   optional: (Dec 9, 2026) more files to replace (or add) in the SAME new version, each under its own name, e.g.
+                   ["/Volumes/.../traits.tsv"] with "file" ".../taxon.txt": one version with both files changed.
     "remove_files" optional: other file names to remove from the new version, e.g. ["my_file_v1.tsv"] when uploading my_file_v2.tsv
                    (a file with another name isn't replaced). Each must be in the dataset, or nothing is uploaded.
     "version"      optional: version label of the new version, e.g. "2026-11-23"; default: the label of the previous version.
@@ -52,7 +54,7 @@ $timestart = time_elapsed();
 $param = json_decode((string)@$argv[2], true);
 $usage = "php zenodo_upload.php _ '{\"concept_id\": \"12730071\", \"file\": \"/Volumes/.../my_file.tsv\"}'   (add \"dry_run\": 1 to check first, \"publish\": 1 to publish)";
 if(!is_array($param)) { echo "\nERROR: the parameters aren't valid JSON. Got: [" . @$argv[2] . "]\nPut the JSON in single quotes, e.g.\n$usage\n"; exit(1); }
-$known = array('concept_id', 'file', 'publish', 'dry_run', 'filename', 'remove_files', 'version', 'tool');
+$known = array('concept_id', 'file', 'also_files', 'publish', 'dry_run', 'filename', 'remove_files', 'version', 'tool');
 if($unknown = array_diff(array_keys($param), $known)) { echo "\nERROR: unknown parameter(s): [" . implode('], [', $unknown) . "]. Known: " . implode(', ', $known) . "\nNothing was uploaded.\n"; exit(1); }
 
 $concept_id = trim((string)($param['concept_id'] ?? ''));
@@ -65,13 +67,24 @@ if(!is_file($file)) {
     echo "Nothing was uploaded.\n"; exit(1);
 }
 if(filesize($file) == 0) { echo "\nERROR: The file is empty: [$file]\nNothing was uploaded.\n"; exit(1); }
+if(isset($param['also_files']) && !is_array($param['also_files'])) $param['also_files'] = array($param['also_files']);
+foreach((array) @$param['also_files'] as $extra) { // (Dec 9, 2026) same checks as "file"
+    $extra = (string) $extra;
+    if(!is_file($extra)) {
+        echo "\nERROR: No such file (also_files): [$extra]\n";
+        if(strpos($extra, '/Users/') === 0 || substr($extra, 0, 1) !== '/') echo "This runs in Docker, which doesn't see that path. Use a full path the container sees, e.g. /Volumes/Crucial_2TB/...\n";
+        echo "Nothing was uploaded.\n"; exit(1);
+    }
+    if(filesize($extra) == 0) { echo "\nERROR: The file is empty (also_files): [$extra]\nNothing was uploaded.\n"; exit(1); }
+}
 if(isset($param['remove_files']) && !is_array($param['remove_files'])) $param['remove_files'] = array($param['remove_files']);
 
 $options = array('publish' => !empty($param['publish']), 'dry_run' => !empty($param['dry_run']));
-foreach(array('filename', 'remove_files', 'version', 'tool') as $k) if(isset($param[$k]) && $param[$k] !== '') $options[$k] = $param[$k];
+foreach(array('filename', 'also_files', 'remove_files', 'version', 'tool') as $k) if(isset($param[$k]) && $param[$k] !== '') $options[$k] = $param[$k];
 
 echo "\nZenodo upload: dataset [$concept_id]\n";
 echo "File: [$file] (" . number_format(filesize($file)) . " bytes)" . (isset($options['filename']) ? ", as [" . $options['filename'] . "] on Zenodo" : '') . "\n";
+foreach((array) ($options['also_files'] ?? array()) as $extra) echo "Also:  [$extra] (" . number_format(filesize($extra)) . " bytes), as [" . basename($extra) . "] on Zenodo\n";
 echo "Mode: " . ($options['dry_run'] ? "DRY RUN (checks only, nothing is changed on Zenodo)" : ($options['publish'] ? "new version, PUBLISHED at the end (cannot be undone)" : "new version draft, NOT published")) . "\n";
 if(!$options['dry_run']) echo "Uploading can take a while for a large file; the next line comes when it's done.\n";
 echo "\n";

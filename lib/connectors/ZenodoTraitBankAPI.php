@@ -25,7 +25,9 @@ class ZenodoTraitBankAPI
     const RENAMED_ZENODO_FILES = array('22776838' => array('references.tsv' => 'sources.tsv'));
     // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
     // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
-    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.zip' => 'sources.tsv'));
+    // (Dec 9, 2026) 23073330 Botany Literature: its 2 files are 58 MB plain, about 5 MB zipped (the plain upload kept failing on a slow connection).
+    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.zip' => 'sources.tsv'),
+                                      '23073330' => array('taxon.txt.zip' => 'taxon.txt', 'traits.tsv.zip' => 'traits.tsv'));
 
     // Local working copy of the GitHub repo EOL/unmappable_reference_identifiers. Each time our unmappable_identifiers.tsv or our
     // master sources.tsv changes, it is copied here by copy_to_github_folder().
@@ -690,6 +692,8 @@ class ZenodoTraitBankAPI
             'publish'  => false (default): stop at the draft, so it can be reviewed on Zenodo first. true: publish now -- CANNOT be undone.
             'version'  => version label of the new version, e.g. '2026-10-27'; default: keep the label copied from the previous version
             'filename' => file name on Zenodo; default basename($local_file)
+            'also_files' => (Dec 9, 2026) more local files to replace (or add) in the SAME new version, each under its own basename,
+                          e.g. array('.../traits.tsv') with $local_file '.../taxon.txt': one version with both files changed.
             'remove_files' => other file names to remove from the new version, e.g. array('terms_0.9.tsv') when uploading terms_1.0.tsv
                           (a renamed file isn't replaced by the same-name rule). Each one must be in the draft, or nothing is published.
             'tool'     => our tool's name, e.g. 'Terms Maintenance', 'References Maintenance', 'Full Reference Search': adds
@@ -710,6 +714,15 @@ class ZenodoTraitBankAPI
         $domain   = $this->api['domain'] ?? 'https://zenodo.org';
         if (!is_file($local_file) || filesize($local_file) == 0) { echo "ERROR: No file, or empty file [$local_file]\n"; return false; }
         if (!$token) { echo "ERROR: No Zenodo token (ZENODO_TOKEN)\n"; return false; }
+        // (Dec 9, 2026) all the files this version replaces: $filename => local path ('also_files' under their own basenames)
+        $uploads = array($filename => $local_file);
+        foreach ((array) ($options['also_files'] ?? array()) as $extra) {
+            $name = basename((string) $extra);
+            if (!is_file($extra) || filesize($extra) == 0) { echo "ERROR: No file, or empty file [$extra] (also_files)\n"; return false; }
+            if (isset($uploads[$name])) { echo "ERROR: Two files with the same name [$name]; each file must have its own name\n"; return false; }
+            $uploads[$name] = $extra;
+        }
+        $md5s = array(); foreach ($uploads as $name => $path) $md5s[$name] = md5_file($path);
 
         // 1. latest published version of the dataset (fresh, not cached)
         if (!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest version of [$concept_id]\n"; return false; }
@@ -723,22 +736,26 @@ class ZenodoTraitBankAPI
             echo "[$old] is the old name of [$filename]: it will be removed from the new version\n";
         }
         // nothing to upload if the latest version already has this exact file (same md5): a published version can't be deleted
-        $md5 = md5_file($local_file);
+        // (Dec 9, 2026) with several files: 'unchanged' only if every one of them is already there, the same
+        $md5 = $md5s[$filename];
+        $same = array();
         foreach ($latest['files'] as $f) {
-            if ($f['key'] === $filename && strtolower((string) $f['checksum']) === "md5:$md5") {
-                echo "Zenodo's latest version (record $record_id) already has this exact file [$filename] (md5 $md5). Nothing was uploaded.\n";
-                $this->last_upload_status = 'unchanged';
-                return false;
-            }
+            if (isset($md5s[$f['key']]) && strtolower((string) $f['checksum']) === "md5:" . $md5s[$f['key']]) $same[$f['key']] = true;
         }
+        if (count($same) == count($uploads)) {
+            echo "Zenodo's latest version (record $record_id) already has " . (count($uploads) == 1 ? "this exact file [$filename] (md5 $md5)" : "these exact files [" . implode('], [', array_keys($uploads)) . "]") . ". Nothing was uploaded.\n";
+            $this->last_upload_status = 'unchanged';
+            return false;
+        }
+        foreach (array_keys($same) as $name) echo "NOTE: [$name] is already on Zenodo, the same (md5); it is uploaded again with the other file(s).\n";
         if (!empty($options['dry_run'])) { // say what would be done, change nothing on Zenodo
             $keys = array_column($latest['files'] ?? array(), 'key');
-            $remove = array_values(array_diff((array) ($options['remove_files'] ?? array()), array($filename)));
+            $remove = array_values(array_diff((array) ($options['remove_files'] ?? array()), array_keys($uploads)));
             foreach ($remove as $old) if (!in_array($old, $keys)) { echo "ERROR: [$old] (remove_files) is not in the latest version. Its files: [" . implode('], [', $keys) . "]\n"; return false; }
             echo "DRY RUN, nothing was changed on Zenodo. A run without \"dry_run\" would:\n";
             echo "  - make a new version draft of record $record_id, with its files: [" . implode('], [', $keys) . "]\n";
             foreach ($remove as $old) echo "  - remove [$old]\n";
-            echo "  - " . (in_array($filename, $keys) ? "replace [$filename] with" : "add [$filename]:") . " [$local_file] (" . number_format(filesize($local_file)) . " bytes, md5 $md5)\n";
+            foreach ($uploads as $name => $path) echo "  - " . (in_array($name, $keys) ? "replace [$name] with" : "add [$name]:") . " [$path] (" . number_format(filesize($path)) . " bytes, md5 {$md5s[$name]})\n";
             echo "  - set publication_date " . gmdate("Y-m-d") . " and the Dates entry \"updated\" " . gmdate("Y-m-d") . (isset($options['version']) ? ", version " . $options['version'] : '') . "\n";
             if (!empty($options['tool'])) echo "  - add at the bottom of the description: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . "\n";
             echo "  - " . ($publish ? "PUBLISH it (cannot be undone)" : "stop at the draft, for review on Zenodo (not published)") . "\n";
@@ -771,7 +788,7 @@ class ZenodoTraitBankAPI
         };
 
         // 2b. remove other files asked for ('remove_files'), e.g. the old name of a renamed file
-        $remove = array_values(array_diff((array) ($options['remove_files'] ?? array()), array($filename)));
+        $remove = array_values(array_diff((array) ($options['remove_files'] ?? array()), array_keys($uploads)));
         foreach ($remove as $old) {
             $hit = array_values(array_filter($draft['files'] ?? array(), fn($f) => ($f['filename'] ?? '') === $old));
             if (!$hit) return $discard("[$old] (remove_files) is not in the draft");
@@ -781,17 +798,19 @@ class ZenodoTraitBankAPI
         }
 
         // 3. replace the file: delete the copy that came from the previous version, then upload ours
-        foreach ($draft['files'] ?? array() as $f) {
-            if (($f['filename'] ?? '') !== $filename) continue;
-            [$code, $res] = $this->zenodo_api_request('DELETE', "$domain/api/deposit/depositions/$draft_id/files/" . $f['id'], $token);
-            if ($code != 204) return $discard("Cannot remove the previous [$filename] from the draft (HTTP $code): " . $this->zenodo_error_message($res));
-            echo "Removed the previous [$filename] from the draft\n";
-        }
         if (!($bucket = $draft['links']['bucket'] ?? null)) return $discard("The draft has no upload (bucket) link");
-        [$code, $res] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($filename), $token, null, $local_file);
-        if ($code != 200 && $code != 201) return $discard("Upload of [$filename] failed (HTTP $code): " . $this->zenodo_error_message($res));
-        if (strtolower((string) ($res['checksum'] ?? '')) !== "md5:$md5") return $discard("Uploaded [$filename] has the wrong checksum [" . ($res['checksum'] ?? 'none') . "], expected [md5:$md5]");
-        echo "Uploaded [$filename] (" . number_format(filesize($local_file)) . " bytes, md5 verified)\n";
+        foreach ($uploads as $up_name => $up_path) { // (Dec 9, 2026) each file of this version ('also_files' too)
+            foreach ($draft['files'] ?? array() as $f) {
+                if (($f['filename'] ?? '') !== $up_name) continue;
+                [$code, $res] = $this->zenodo_api_request('DELETE', "$domain/api/deposit/depositions/$draft_id/files/" . $f['id'], $token);
+                if ($code != 204) return $discard("Cannot remove the previous [$up_name] from the draft (HTTP $code): " . $this->zenodo_error_message($res));
+                echo "Removed the previous [$up_name] from the draft\n";
+            }
+            [$code, $res] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($up_name), $token, null, $up_path);
+            if ($code != 200 && $code != 201) return $discard("Upload of [$up_name] failed (HTTP $code): " . $this->zenodo_error_message($res));
+            if (strtolower((string) ($res['checksum'] ?? '')) !== "md5:" . $md5s[$up_name]) return $discard("Uploaded [$up_name] has the wrong checksum [" . ($res['checksum'] ?? 'none') . "], expected [md5:" . $md5s[$up_name] . "]");
+            echo "Uploaded [$up_name] (" . number_format(filesize($up_path)) . " bytes, md5 verified)\n";
+        }
 
         // 4. metadata: the draft keeps the previous version's metadata; set today's publication date (required to publish) [+ version]
         $metadata = $draft['metadata'] ?? array();
@@ -929,13 +948,28 @@ class ZenodoTraitBankAPI
             // then Zenodo's front server answered "400 Bad request". Our earlier big uploads (curl --upload-file) worked.
             $opts[CURLOPT_HTTP_VERSION] = CURL_HTTP_VERSION_1_1;
             $opts[CURLOPT_UPLOAD_BUFFERSIZE] = 1024 * 1024;
-            // a stalled upload fails within 2 minutes, instead of hanging: less than 10 KB/s for 120 s
-            $opts[CURLOPT_LOW_SPEED_LIMIT] = 10240; $opts[CURLOPT_LOW_SPEED_TIME] = 120;
-            // progress: a line every 10% or every minute, so the user sees it going
+            // (Dec 9, 2026) two limits, checked in the progress function below (was curl's LOW_SPEED: less than 10 KB/s for 120 s, which
+            // also counted the wait for Zenodo's answer after the whole file was sent: Botany Literature's traits.tsv.zip, 3.6 MB, was sent
+            // in 1 second, then Zenodo took over 2 minutes to answer and the upload was cut off):
+            //   - while sending: a stalled upload fails within 2 minutes, instead of hanging (less than 10 KB/s for 120 s);
+            //   - once the whole file is sent: Zenodo has up to 10 minutes to answer (it checks and stores the file first).
             $t0 = microtime(true); $last = array('pct' => -10, 't' => $t0);
+            $win = array('t' => $t0, 'bytes' => 0); $sent_at = null;
             $opts[CURLOPT_NOPROGRESS] = false;
-            $opts[CURLOPT_XFERINFOFUNCTION] = function ($ch, $dl_total, $dl_now, $ul_total, $ul_now) use ($size, $t0, &$last) {
+            $opts[CURLOPT_XFERINFOFUNCTION] = function ($ch, $dl_total, $dl_now, $ul_total, $ul_now) use ($size, $t0, &$last, &$win, &$sent_at, &$abort_reason) {
                 if ($size <= 0) return 0;
+                $now = microtime(true);
+                if ($ul_now < $size) { // still sending
+                    if ($now - $win['t'] >= 120) {
+                        if (($ul_now - $win['bytes']) / ($now - $win['t']) < 10240) { $abort_reason = "Operation too slow while sending: less than 10 KB/s for 120 seconds"; return 1; }
+                        $win = array('t' => $now, 'bytes' => $ul_now);
+                    }
+                }
+                else { // all sent: waiting for Zenodo's answer
+                    if ($sent_at === null) { $sent_at = $now; echo "  all " . number_format($size) . " bytes sent; waiting for Zenodo's answer (up to 10 minutes)...\n"; }
+                    elseif ($now - $sent_at > 600) { $abort_reason = "Zenodo didn't answer within 10 minutes after the whole file was sent"; return 1; }
+                    return 0;
+                }
                 $pct = (int) floor(100 * $ul_now / $size); $now = microtime(true);
                 if ($pct >= $last['pct'] + 10 || ($now - $last['t'] >= 60 && $ul_now < $size)) {
                     $secs = max(0.001, $now - $t0);
@@ -952,7 +986,7 @@ class ZenodoTraitBankAPI
         $error = curl_error($ch);
         curl_close($ch);
         if (isset($fp)) fclose($fp);
-        if ($body === false) return array(0, array('message' => "connection failed: $error"));
+        if ($body === false) return array(0, array('message' => "connection failed: " . (!empty($abort_reason) ? $abort_reason : $error)));
         $data = json_decode($body, true);
         return array($code, is_array($data) ? $data : array('message' => substr(trim($body), 0, 300)));
     }

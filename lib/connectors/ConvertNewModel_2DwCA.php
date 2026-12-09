@@ -50,6 +50,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             22776209 - TraitBank Reference Hierarchy Version 0.9: Names and taxonomic relationships to support the new TraitBank information architecture.            
         */
     }
+    public $master_sources_file = ''; // (Dec 9, 2026) the master sources.tsv this run checked against
     public $undefined_refs_line = ''; // (Dec 7, 2026) see undefined_refs_summary()
     private function initialize($concept_id)
     {}
@@ -90,8 +91,36 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $this->move_old_debug_files($concept_id, 'UndefinedRefIDs'); //old reports in the resources folder root
         $this->undefined_refs_folder = $this->get_dataset_debug_folder($concept_id) ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); //can't resolve: the old location
         Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs', $this->undefined_refs_folder);
+        self::write_undefined_refs_header($concept_id); // (Dec 9, 2026) when this run was, and the master it was checked against
         $this->undefined_refs_line = self::undefined_refs_summary($concept_id); // (Dec 7, 2026) also printed again at the very end of the run
         echo "\n" . $this->undefined_refs_line . "\n";
+    }
+    private function undefined_refs_report_file($concept_id)
+    {   // this run's report: the dataset's debug/ folder (set in convert_2DwCA()), same name as Functions::start_print_debug() gives it
+        $folder = @$this->undefined_refs_folder ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/');
+        return "$folder/{$concept_id}_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
+    }
+    private function write_undefined_refs_header($concept_id)
+    {   /* (Dec 9, 2026) The first lines of the report: when this run was, and which master it was checked against, so an old report can be told
+           apart from the current state (the master may change after the run, e.g. new citations from the Data Managers). Written even when nothing
+           is missing (then the report is only these lines), so the newest report of a dataset is always its latest run's.
+           References Maintenance reads only the "=====" sections below these lines (save_unique_referenceIDs_2tsv()). */
+        $file = self::undefined_refs_report_file($concept_id);
+        $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
+        $n    = count(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
+        $master = $this->master_sources_file;
+        $rows   = ($master && is_file($master)) ? max(0, count(file($master, FILE_SKIP_EMPTY_LINES)) - 1) : null;
+        $record_file = CONTENT_RESOURCE_LOCAL_PATH . "TB_files/" . $this->main_datasets['References_conceptID'] . ".record_id";
+        $record = is_file($record_file) ? trim(file_get_contents($record_file)) : '';
+        $header = "Run: " . date('Y-m-d H:i:s') . " (" . date_default_timezone_get() . ")\n"
+                . "Dataset: $concept_id\n"
+                . "Checked against: master sources.tsv, " . ($rows === null ? "rows unknown" : number_format($rows) . " rows")
+                . ($record !== '' ? " (our copy of Zenodo record $record)" : '') . "\n"
+                . "Result: " . number_format($n) . " identifier" . ($n == 1 ? '' : 's') . " not in the master sources.tsv\n"
+                . "This is a snapshot of this run. The master may have changed since; for what is missing now, use References Maintenance:\n"
+                . "[Check the unmappable list against the datasets (preview)].\n\n";
+        $body = is_file($file) ? (string) file_get_contents($file) : '';
+        if(file_put_contents($file, $header . $body) === false) echo "\nWARNING: cannot write the header of [$file]\n";
     }
     private function undefined_refs_summary($concept_id)
     {   /* (Dec 7, 2026) one line: how many referenceID / source / contributor values of this run are not in the master sources.tsv
@@ -100,10 +129,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
         $real = array_values(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
         $na   = count($ids) - count($real); // placeholders such as #N/A: not candidates
-        $folder = @$this->undefined_refs_folder ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); // (Dec 8, 2026) the dataset's debug/ folder, set in convert_2DwCA()
-        $file = "$folder/{$concept_id}_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
-        if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv"
-                       . (is_file($file) ? " (the file [$file] is from an earlier run today)" : '');
+        $file = self::undefined_refs_report_file($concept_id); // (Dec 8, 2026) the dataset's debug/ folder
+        if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv: see [$file]"; // (Dec 9, 2026) a report is written every run
         $line = number_format(count($real)) . " identifier" . (count($real) == 1 ? '' : 's') . " not in the master sources.tsv";
         if($na) $line .= ", plus $na placeholder" . ($na == 1 ? '' : 's') . " (#N/A or blank)";
         return "References: $line: see [$file]";
@@ -417,7 +444,10 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
     {
         $concept_id = $this->main_datasets['References_conceptID'];
         if (!($local = $this->get_generic_file_path($concept_id, 'sources'))) exit("\nERROR: No sources.tsv (the master References file)\n");
-        else self::process_table($local, 'initialize_references_info');
+        else {
+            $this->master_sources_file = $local; // (Dec 9, 2026) for the report's header (write_undefined_refs_header())
+            self::process_table($local, 'initialize_references_info');
+        }
     }
     function generate_measurements_values_associations() //external function
     {

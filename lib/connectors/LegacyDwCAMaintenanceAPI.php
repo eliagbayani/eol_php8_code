@@ -32,6 +32,8 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
 {
+    const ASSOC_NOT_WRITTEN_COLUMNS = array('associationID', 'occurrenceID', 'targetOccurrenceID', 'associationType', 'reason'); // (Dec 10, 2026)
+
     function __construct($param) {
         parent::__construct();
         $this->param = $param; print_r($param);
@@ -116,7 +118,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     const TRAITS_FIRST    = array('measurementID', 'taxonID', 'scientificName', 'taxonKey');      // Traits.tsv: first columns
     const TRAITS_LAST     = array('source', 'referenceID');                                       // Traits.tsv: last columns, as in the Zenodo TraitBank datasets
     // (Dec 5, 2026) association rows (association.tab -> Traits.tsv, specs A-E in ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): the target taxon,
-    // right after measurementType. All 3 must be filled, or the row isn't written (it goes to [name]_convert_associations_not_written_[date].tsv).
+    // right after measurementType. All 3 must be filled, or the row isn't written (it goes to [name]_TraitBank/debug/[name]_convert_associations_not_written_[date].tsv).
     const TARGET_COLUMNS  = array('targetTaxonID', 'targetScientificName', 'targetTaxonKey');
     const ASSOC_NOT_CARRIED = array('associationID', 'occurrenceID', 'associationType', 'targetOccurrenceID'); // become measurementID, taxonID, measurementType, the target columns
     // (Nov 27, 2026) contributors are Sources (Data Managers' plan): a contributor ID that is a real, unique person ID (FullReferenceSearchAPI::is_person_id():
@@ -194,6 +196,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // a fresh output folder each run
         if(is_dir($this->conv_out_dir)) self::empty_folder_keep_analyzed($this->conv_out_dir); // (Dec 7, 2026) keeps neo4j_analyzed/ (analyze_MoF's reports)
         if(!mkdir($this->conv_out_dir . "input_files/", 0775, true)) self::conv_exit("Cannot create folder [{$this->conv_out_dir}input_files/].");
+        // (Dec 10, 2026) this dataset's reports go in its own debug/ (was the TB_files_from_DwCA/ root), e.g. TB_files_from_DwCA/FishBase_TraitBank/debug/:
+        //   [name]_convert_debug_[date].txt, [name]_convert_associations_not_written_[date].tsv, [prefix]_new_to_be_added_to_master.tsv.
+        //   Kept from run to run (empty_folder_keep_analyzed() keeps debug/), like TB_files/X_TraitBank/debug/.
+        $this->conv_debug_dir = $this->conv_out_dir . "debug";
+        if(!is_dir($this->conv_debug_dir)) { @mkdir($this->conv_debug_dir, 0777, true); @chmod($this->conv_debug_dir, 0777); } // writable by both the web and the Jenkins containers
+        if(!is_dir($this->conv_debug_dir)) self::conv_exit("Cannot create folder [{$this->conv_debug_dir}].");
 
         $taxa     = self::conv_write_taxon($taxon_meta, $this->conv_out_dir . "input_files/Taxon.tsv");
         $occ      = self::conv_read_occurrences($occ_meta);
@@ -208,14 +216,15 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         foreach($this->conv_debug as $topic => $arr) { // counts as "name: count" lines in the report
             foreach($arr as $sub => $v) if(is_int($v)) { unset($this->conv_debug[$topic][$sub]); $this->conv_debug[$topic]["$sub: " . number_format($v)] = ''; }
         }
-        Functions::start_print_debug($this->conv_debug, $name . "_convert", $out_root);
-        self::conv_sources_summary("$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt"); // (Nov 28, 2026) the 3 tables, on screen and at the end of the report
+        // (Dec 10, 2026) starting with when this run was (written every run)
+        Functions::start_print_debug($this->conv_debug, $name . "_convert", $this->conv_debug_dir, array("Dataset: $name (from $source)", "Output: {$this->conv_out_dir}input_files/"));
+        $report = "{$this->conv_debug_dir}/{$name}_convert_debug_" . date('Y-m-d') . ".txt";
+        self::conv_sources_summary($report); // (Nov 28, 2026) the 3 tables, on screen and at the end of the report
         // (Dec 1, 2026) Table 1's "new, to be added to master" rows as their own file, next to the report: [concept_id]_new_to_be_added_to_master.tsv,
         // or without "concept_id", the word before the first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv
         $prefix = $concept_id !== '' ? $concept_id : strtok($source, '_');
-        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "$out_root/{$prefix}_new_to_be_added_to_master.tsv",
-                                       "$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt");
-        echo "\nReport: [$out_root/{$name}_convert_debug_" . date('Y-m-d') . ".txt]\nDone: [{$this->conv_out_dir}input_files/]\n";
+        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "{$this->conv_debug_dir}/{$prefix}_new_to_be_added_to_master.tsv", $report);
+        echo "\nReport: [$report]\nDone: [{$this->conv_out_dir}input_files/]\n";
         return array('Taxon' => $this->conv_out_dir . "input_files/Taxon.tsv", 'Traits' => $this->conv_out_dir . "input_files/Traits.tsv",
                      'Sources' => $this->conv_out_dir . "input_files/Sources.tsv");
     }
@@ -532,6 +541,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $written++;
         }
         $assoc = $assoc_meta ? self::conv_write_association_rows($f, $assoc_meta, $taxa, $occ, $head, $taxa_with_traits) : null;
+        if(!$assoc_meta) @unlink(self::conv_assoc_not_written_file()); // a same-day rerun: no stale report
+        if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array("Dataset: {$this->conv_name}", "Result: no association table in this DwCA"), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 10, 2026) a report every run
         fclose($f);
 
         // child rows whose top-level parent wasn't written
@@ -581,12 +592,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   // (Dec 5, 2026) association.tab -> Traits.tsv rows (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md):
         //   measurementID = associationID; measurementType = associationType; taxonID, scientificName, taxonKey = the source taxon;
         //   targetTaxonID, targetScientificName, targetTaxonKey = the target taxon (targetOccurrenceID -> occurrence -> taxon); measurementValue blank.
-        // A row whose source or target can't give all 3 is not written: it goes to [name]_convert_associations_not_written_[date].tsv, with its reason.
+        // A row whose source or target can't give all 3 is not written: it goes to [name]_TraitBank/debug/[name]_convert_associations_not_written_[date].tsv, with its reason.
         $where = "Association table [" . basename($meta->file_uri) . "]";
         $cols = array_values(self::conv_table_columns($meta));
         foreach(array('associationID', 'occurrenceID', 'associationType', 'targetOccurrenceID') as $c) if(!in_array($c, $cols)) self::conv_exit("$where has no [$c] column.");
         $ret = array('read' => 0, 'written' => 0, 'not written' => 0, 'reasons' => array(), 'target taxa' => 0,
-                     'file' => "{$this->conv_out_root}/{$this->conv_name}_convert_associations_not_written_" . date('Y-m-d') . ".tsv");
+                     'file' => self::conv_assoc_not_written_file());
         if(is_file($ret['file'])) unlink($ret['file']); // a fresh report each run (only written if a row is left out)
         $report = null; $targets = array();
         foreach(self::conv_table_rows($meta) as list($line, $rec)) {
@@ -599,7 +610,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $ret['not written']++; @$ret['reasons'][$why]++;
                 if(!$report) {
                     $report = Functions::file_open($ret['file'], "w");
-                    fwrite($report, "associationID\toccurrenceID\ttargetOccurrenceID\tassociationType\treason\n");
+                    fwrite($report, implode("\t", self::ASSOC_NOT_WRITTEN_COLUMNS) . "\n");
                 }
                 $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
                 fwrite($report, implode("\t", array_map($clean, array($rec['associationID'], $rec['occurrenceID'], $rec['targetOccurrenceID'], $rec['associationType'], $why))) . "\n");
@@ -619,9 +630,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $ret['written']++;
         }
         if($report) fclose($report);
+        // (Dec 10, 2026) always written, starting with when this run was; none left out = the header and the column row only
+        Functions::prepend_report_header($ret['file'], array("Dataset: {$this->conv_name}", "Result: " . number_format($ret['read']) . " associations read, "
+            . number_format($ret['written']) . " written, " . number_format($ret['not written']) . " not written"), self::ASSOC_NOT_WRITTEN_COLUMNS);
         arsort($ret['reasons']);
         $ret['target taxa'] = count($targets);
         return $ret;
+    }
+    private function conv_assoc_not_written_file()
+    {   // (Dec 10, 2026) this run's report of the associations not written to Traits.tsv
+        return "{$this->conv_debug_dir}/{$this->conv_name}_convert_associations_not_written_" . date('Y-m-d') . ".tsv"; // (Dec 10, 2026) in debug/
     }
     private function conv_association_taxon($oID, $occ, $taxa, $role, &$why)
     {   // (Dec 5, 2026) an association's source or target: occurrenceID -> array(taxonID, scientificName, taxonKey); adds a reason to $why if it can't

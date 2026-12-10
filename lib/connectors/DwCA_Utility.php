@@ -687,8 +687,7 @@ class DwCA_Utility
         recursive_rmdir($temp_dir);
         echo ("\n temporary directory removed: " . $temp_dir);
         // */
-        if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id."_DwCA_Util", $this->neo4j_debug_folder);
-        else echo "\nNo debug info (DwCA_Utility.php).\n";
+        Functions::start_print_debug($this->debug, $this->resource_id."_DwCA_Util", $this->neo4j_debug_folder, array("Dataset: {$this->resource_id}")); // (Dec 10, 2026) always written, starting with when this run was
         return true;
     }
     function convert_archive_files($lifedesks) //used by: connectors/lifedesk_eol_export.php
@@ -842,7 +841,7 @@ class DwCA_Utility
             return false;
         }
         recursive_rmdir($temp_dir); echo ("\n temporary directory removed: " . $temp_dir);
-        if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id."_DwCA_Util_HC", $this->neo4j_debug_folder);
+        Functions::start_print_debug($this->debug, $this->resource_id."_DwCA_Util_HC", $this->neo4j_debug_folder, array("Dataset: {$this->resource_id}")); // (Dec 10, 2026) always written, starting with when this run was
         return true;
     }
     function convert_archive_normalized() //this same as above two, but this removes taxa that don't have objects. Only taxa with objects will remain in taxon.tab.

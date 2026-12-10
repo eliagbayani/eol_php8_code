@@ -90,8 +90,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         // References Maintenance (ReferenceMaintenanceAPI::get_all_UndefinedRefIDs_files()) reads it there
         $this->move_old_debug_files($concept_id, 'UndefinedRefIDs'); //old reports in the resources folder root
         $this->undefined_refs_folder = $this->get_dataset_debug_folder($concept_id) ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); //can't resolve: the old location
-        Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs', $this->undefined_refs_folder);
-        self::write_undefined_refs_header($concept_id); // (Dec 9, 2026) when this run was, and the master it was checked against
+        // (Dec 9, 2026) when this run was, and the master it was checked against; (Dec 10, 2026) written by start_print_debug() itself, always
+        Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs', $this->undefined_refs_folder, self::undefined_refs_header_lines($concept_id));
         $this->undefined_refs_line = self::undefined_refs_summary($concept_id); // (Dec 7, 2026) also printed again at the very end of the run
         echo "\n" . $this->undefined_refs_line . "\n";
     }
@@ -100,27 +100,24 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $folder = @$this->undefined_refs_folder ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/');
         return "$folder/{$concept_id}_UndefinedRefIDs_debug_" . date('Y-m-d') . ".txt";
     }
-    private function write_undefined_refs_header($concept_id)
+    private function undefined_refs_header_lines($concept_id)
     {   /* (Dec 9, 2026) The first lines of the report: when this run was, and which master it was checked against, so an old report can be told
            apart from the current state (the master may change after the run, e.g. new citations from the Data Managers). Written even when nothing
            is missing (then the report is only these lines), so the newest report of a dataset is always its latest run's.
            References Maintenance reads only the "=====" sections below these lines (save_unique_referenceIDs_2tsv()). */
-        $file = self::undefined_refs_report_file($concept_id);
+        // (Dec 10, 2026) returns the lines (the Run line is added by Functions::report_header()). Before, they were put on top of the file
+        // after start_print_debug(), which wrote nothing when nothing was missing, so a same-day earlier report kept its old body.
         $ids  = array_keys($this->debug['referenceIDs']['undefined referenceID'] ?? array());
         $n    = count(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
         $master = $this->master_sources_file;
         $rows   = ($master && is_file($master)) ? max(0, count(file($master, FILE_SKIP_EMPTY_LINES)) - 1) : null;
         $record_file = CONTENT_RESOURCE_LOCAL_PATH . "TB_files/" . $this->main_datasets['References_conceptID'] . ".record_id";
         $record = is_file($record_file) ? trim(file_get_contents($record_file)) : '';
-        $header = "Run: " . date('Y-m-d H:i:s') . " (" . date_default_timezone_get() . ")\n"
-                . "Dataset: $concept_id\n"
-                . "Checked against: master sources.tsv, " . ($rows === null ? "rows unknown" : number_format($rows) . " rows")
-                . ($record !== '' ? " (our copy of Zenodo record $record)" : '') . "\n"
-                . "Result: " . number_format($n) . " identifier" . ($n == 1 ? '' : 's') . " not in the master sources.tsv\n"
-                . "This is a snapshot of this run. The master may have changed since; for what is missing now, use References Maintenance:\n"
-                . "[Check the unmappable list against the datasets (preview)].\n\n";
-        $body = is_file($file) ? (string) file_get_contents($file) : '';
-        if(file_put_contents($file, $header . $body) === false) echo "\nWARNING: cannot write the header of [$file]\n";
+        return array("Dataset: $concept_id",
+                     "Checked against: master sources.tsv, " . ($rows === null ? "rows unknown" : number_format($rows) . " rows") . ($record !== '' ? " (our copy of Zenodo record $record)" : ''),
+                     "Result: " . number_format($n) . " identifier" . ($n == 1 ? '' : 's') . " not in the master sources.tsv",
+                     "This is a snapshot of this run. The master may have changed since; for what is missing now, use References Maintenance:",
+                     "[Check the unmappable list against the datasets (preview)].");
     }
     private function undefined_refs_summary($concept_id)
     {   /* (Dec 7, 2026) one line: how many referenceID / source / contributor values of this run are not in the master sources.tsv
@@ -223,7 +220,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
     private function report_duplicate_ids($input_file, $field, $cols)
     {   // (Dec 7, 2026) an ID ($field: measurementID in traits.tsv, taxonID in taxon.tsv) on more than one row ->
         // [dataset]_duplicate_[field]s_[date].tsv in the dataset's neo4j_analyzed/ (TB_files/[dataset]_TraitBank/neo4j_analyzed/),
-        // one row per input row of each such ID, with $cols (null: all the file's columns); no file when all are unique
+        // one row per input row of each such ID, with $cols (null: all the file's columns).
+        // (Dec 10, 2026) written on every run, starting with "# Run:" and "# Result:" lines; all unique = the header only
         require_library('connectors/AnalyzeMoF_API');
         $check = $this->dup_check; $this->dup_check = array();
         $dataset = basename(dirname(dirname($input_file))); // e.g. 23073330_Botany_Lite (TB_files/23073330_Botany_Lite/input_files/traits.tsv)
@@ -235,7 +233,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $rows = 0; foreach($dups as $lines) $rows += count($lines) + 1;
         $msg = "$field in $input_name: " . number_format(count($check['first'])) . " distinct; on more than one row: " . number_format(count($dups)) . " (" . number_format($rows) . " rows); blank: " . number_format($check['blank']);
         echo "\n$msg\n"; $this->debug['counts']["$field check"] = $msg;
-        if(!$dups) return;
+        $header = array("Dataset: $dataset ($input_name)", "Result: $msg");
+        if(!$dups) { Functions::prepend_report_header($file, $header); return; } // (Dec 10, 2026) every ID unique: the report says so
         $this->dup_line_set = array();
         foreach($dups as $id => $lines) { $this->dup_line_set[$check['first'][$id]] = (string) $id; foreach($lines as $l) $this->dup_line_set[$l] = (string) $id; }
         unset($check); // free memory before the second read
@@ -264,6 +263,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             }
         }
         fclose($fh);
+        Functions::prepend_report_header($file, $header); // (Dec 10, 2026)
         $this->dup_line_set = array(); $this->dup_rows = array();
         $k = array(); foreach($kinds as $kind => $n) $k[] = number_format($n) . " $kind"; $k = implode(', ', $k);
         echo "Duplicate {$field}s ($k), every row: [$file]\n"; $this->debug['counts']["$field check"] .= " ($k)";

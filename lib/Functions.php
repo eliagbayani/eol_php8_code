@@ -2756,9 +2756,33 @@ class Functions
         }
         return Functions::remove_whitespace($str);
     }
-    public static function start_print_debug($this_debug, $resource_id, $destination_folder = false)
-    {
-        if(!$this_debug) { echo "\nNo print_debug.\n"; return; }
+    public static function report_header($lines = array(), $prefix = '')
+    {   /* (Dec 10, 2026) the first lines of a report: when this run was, then $lines (e.g. "Dataset: 23073330", "Result: 0 rows deleted").
+           $prefix: '' in a .txt report, '# ' in a .tsv report (the column row follows). So an old report can never look like the current one. */
+        $out = $prefix . "Run: " . date('Y-m-d H:i:s') . " (" . date_default_timezone_get() . ")\n";
+        foreach((array) $lines as $line) $out .= $prefix . $line . "\n";
+        return $out;
+    }
+    public static function prepend_report_header($file, $lines = array(), $columns = null)
+    {   /* (Dec 10, 2026) puts report_header($lines) at the top of the report $file, which is then ALWAYS there, also when this run found
+           nothing (then it is the header [+ the column row]). A .tsv gets '# ' header lines; a .txt gets them plain, then a blank line.
+           $file must be this run's (written fresh, or not there yet): with no $file, it is created with the header and $columns (a .tsv's
+           column names, array or tab-separated string). Streamed, so a big report isn't loaded into memory. Returns true, or false. */
+        $tsv    = (strtolower(pathinfo($file, PATHINFO_EXTENSION)) == 'tsv');
+        $header = self::report_header($lines, $tsv ? '# ' : '') . ($tsv ? '' : "\n");
+        $part   = "$file.part";
+        if(!($out = @fopen($part, 'w'))) { echo "\nWARNING: cannot write the report header [$file]\n"; return false; }
+        fwrite($out, $header);
+        if(is_file($file)) { $in = fopen($file, 'r'); stream_copy_to_stream($in, $out); fclose($in); }
+        elseif($columns !== null) fwrite($out, (is_array($columns) ? implode("\t", $columns) : $columns) . "\n");
+        fclose($out);
+        if(!rename($part, $file)) { @unlink($part); echo "\nWARNING: cannot write the report header [$file]\n"; return false; }
+        return true;
+    }
+    public static function start_print_debug($this_debug, $resource_id, $destination_folder = false, $header_lines = null)
+    {   // (Dec 10, 2026) $header_lines (array): the report is ALWAYS written, also with nothing to report, and starts with
+        //   report_header($header_lines): when it ran, and what it checked. Without it (null), as before: no file when $this_debug is empty.
+        if(!$this_debug && $header_lines === null) { echo "\nNo print_debug.\n"; return; }
         if(!$destination_folder) $destination_folder = CONTENT_RESOURCE_LOCAL_PATH;
         else {
             if(!is_dir($destination_folder)) exit("\nERROR: Destination folder in: [start_print_debug()] is not found.\n");
@@ -2767,7 +2791,8 @@ class Functions
         if(in_array($resource_id, array('gen_map_data_via_gbif_csv'))) $attrib = "a"; //new 2025
         $file = $destination_folder .'/'. $resource_id."_debug_".date('Y-m-d').".txt";
         $WRITE = Functions::file_open($file, $attrib);
-        foreach($this_debug as $topic => $arr) {
+        if($header_lines !== null) fwrite($WRITE, self::report_header($header_lines) . ($this_debug ? "\n" : "\nNothing to report in this run.\n"));
+        foreach((array) $this_debug as $topic => $arr) {
             fwrite($WRITE, "=============================================================[".date('Y-m-d')."]\n");
             fwrite($WRITE, $topic."\n");
             if(is_array($arr)) { $count_arr = count($arr);
@@ -2798,6 +2823,7 @@ class Functions
             }
         }
         fclose($WRITE);
+        return $file;
     }
     public static function get_middle_record_from_array($arr)
     {   //print_r($arr);

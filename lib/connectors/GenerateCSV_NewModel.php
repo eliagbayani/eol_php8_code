@@ -215,7 +215,7 @@ class GenerateCSV_NewModel extends ZenodoTraitBankAPI
         }*/
 
         self::do_stats();
-        Functions::start_print_debug($this->debug, $this->param['eol_resource_id'].'_CSV', $this->path); //old 2nd param = Gen_Neo4j_CSV
+        Functions::start_print_debug($this->debug, $this->param['eol_resource_id'].'_CSV', $this->path, array("Dataset: " . $this->param['eol_resource_id'])); // (Dec 10, 2026) always written, starting with when this run was
         recursive_rmdir($temp_dir);
         debug("\n temporary directory removed: " . $temp_dir);
     }

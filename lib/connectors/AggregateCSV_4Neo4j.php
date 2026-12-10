@@ -232,11 +232,10 @@ class AggregateCSV_4Neo4j
     }
     private function logs_and_reports()
     {
-        if(@$this->report_write) {
-            self::get_totals_for_combined_CSVs();
-            Functions::start_print_debug($this->report_write, 'CSV_report', $this->path['main']);
-            self::write_csv_logs();
-        }
+        if(@$this->report_write) self::get_totals_for_combined_CSVs();
+        // (Dec 10, 2026) always written, starting with when this run was
+        Functions::start_print_debug(@$this->report_write, 'CSV_report', $this->path['main'], array("Report: the combined CSVs for Neo4j import"));
+        if(@$this->report_write) self::write_csv_logs();
     }
     private function save_folder_names($folders)
     {

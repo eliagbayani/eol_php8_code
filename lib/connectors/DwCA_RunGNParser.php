@@ -80,7 +80,7 @@ class DwCA_RunGNParser
         self::process_table($meta, 'write_archive');
         self::write_media($tables);
         self::references_summary();
-        if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id."_gnparser", $this->neo4j_debug_folder);
+        Functions::start_print_debug($this->debug, $this->resource_id."_gnparser", $this->neo4j_debug_folder, array("Dataset: {$this->resource_id}")); // (Dec 10, 2026) always written, starting with when this run was
     }
     /* ---------- (Dec 2, 2026) reference.tab keeps only the references used as referenceID by the MoF, associations or occurrences.
     A reference used only by media and/or taxa, or by nothing, is removed, and its ID is dropped from the media and taxon referenceID values

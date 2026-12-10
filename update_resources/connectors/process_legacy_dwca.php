@@ -33,20 +33,21 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       Without a row, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
       It isn't a command-line parameter: "source_citation" on the command line is an ERROR.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
-      as identifier + citation, in TB_files_from_DwCA/[concept_id]_new_to_be_added_to_master.tsv, or without "concept_id", the word before the
+      as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master.tsv, or without "concept_id", the word before the
       first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv. Written every run (header only if none is new).
     - The first two are the same: "source" is the input file's name in CONTENT_RESOURCE_LOCAL_PATH (no folder); the output folder and the report
       are named from it. If "source" and "concept_id"/"supplied_name" are both given, they must name the same file.
     - (Nov 28, 2026) "source" alone is enough, and can be any legacy DwCA [name].tar.gz (letters, digits, _ and -): "concept_id" and
       "supplied_name" are only used to name the input ([concept_id]_[supplied_name]_TB_1_0.tar.gz), the output folder and the report.
       The name used is the file name without .tar.gz and a trailing _TB_1_0 or _TraitBank_1_0, e.g. FishBase_TraitBank_1_0.tar.gz ->
-      TB_files_from_DwCA/FishBase_TraitBank/input_files/ and TB_files_from_DwCA/FishBase_convert_debug_[date].txt.
+      TB_files_from_DwCA/FishBase_TraitBank/input_files/ and TB_files_from_DwCA/FishBase_TraitBank/debug/FishBase_convert_debug_[date].txt.
     - Converts a legacy DwCA into TraitBank input files, the same kind as the Zenodo TraitBank datasets' input_files
       (e.g. TB_files/22943466_Sexual_Syst_and_Char_TraitBank/input_files/):
       input:  CONTENT_RESOURCE_LOCAL_PATH/[concept_id]_[supplied_name]_TB_1_0.tar.gz            e.g. 13318109_AmphibiaWeb_TB_1_0.tar.gz
       output: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_TraitBank/input_files/Taxon.tsv, Traits.tsv and Sources.tsv
-      report: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_convert_debug_[date].txt
-      The output folder is made fresh each run; nothing is left behind if the run terminates.
+      report: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_TraitBank/debug/[concept_id]_[supplied_name]_convert_debug_[date].txt
+      (Dec 10, 2026) all 3 reports (convert_debug, convert_associations_not_written, new_to_be_added_to_master) are in the dataset's debug/ (was the TB_files_from_DwCA/ root).
+      The output folder is made fresh each run (its debug/ and neo4j_analyzed/ are kept); nothing is left behind if the run terminates.
     - The report starts with the rows in each file of the legacy DwCA (MoF: traits and child rows) and what is done with each file.
     - Taxon.tsv = the taxon table:
       - EOLid is renamed taxonKey.

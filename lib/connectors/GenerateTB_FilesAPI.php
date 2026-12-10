@@ -95,10 +95,11 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         }
 
         // $this->archive_builder->finalize(TRUE); //copied template
-        if($this->debug) {
-            Functions::start_print_debug($this->debug, $this->concept_id.'_checkErrors', $this->debug_folder);
-            echo "\ncheckErrors report: [" . $this->checkErrors_file() . "]\n";
-        }
+        // (Dec 10, 2026) always written (was: only when there was something to report), starting with when this run was
+        $topics = $this->debug ? count($this->debug) : 0;
+        Functions::start_print_debug($this->debug, $this->concept_id.'_checkErrors', $this->debug_folder,
+            array("Dataset: " . ($this->concept_id ?: $this->resource_id) . " ($this->resource_id)", "Result: " . ($topics ? "$topics section(s) below" : "no errors found")));
+        echo "\ncheckErrors report: [" . $this->checkErrors_file() . "]\n";
         unset($this->debug);
         $this->zip_TB_folder($this->resource_id); //e.g. TB_files/22943003_Palm_TraitBank.zip
         // "built from" stamp: the processed _TraitBank folder now holds the data of raw version $raw_record

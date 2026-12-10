@@ -1206,8 +1206,12 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $ret = array('zenodo_record' => (string) $latest['id'], 'local_record' => $local_record, 'same_version' => $same_version,
                      'identical' => ($zenodo_md5 !== '' && $local_md5 === $zenodo_md5),
                      'only_local' => 0, 'only_zenodo' => 0, 'different_citation' => 0, 'report' => null);
+        // (Dec 10, 2026) the compare report is written on every run, starting with when it ran and its result (identical: the header only)
+        $report_file = self::history_dir('sources') . "sources_{$concept_id}_compare_zenodo_record{$latest['id']}_" . date("Ymd_His") . ".tsv";
+        $header = fn($result) => array("Compared: our master sources.tsv (record $local_record) with Zenodo's latest version (record {$latest['id']})", "Result: $result");
         if($ret['identical']) {
             echo "\nIDENTICAL: our master is the same file as Zenodo's latest version. Rows: " . number_format(self::count_data_rows($local_file)) . "\n";
+            if(Functions::prepend_report_header($report_file, $header("identical files"), array('where', 'identifier', 'citation'))) $ret['report'] = $report_file;
             return $ret;
         }
 
@@ -1252,10 +1256,16 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "Rows only in our master: " . number_format($only_local) . "\n";
         echo "Rows only on Zenodo:     " . number_format($only_zenodo) . "\n";
         echo "Identifiers on both, with a different citation: " . number_format(count($diff_ids)) . "\n";
-        if(!$report) { echo "Same rows: the files differ only in their header, row order or line endings.\n"; return $ret; }
+        if(!$report) {
+            echo "Same rows: the files differ only in their header, row order or line endings.\n";
+            if(Functions::prepend_report_header($report_file, $header("same rows; the files differ only in their header, row order or line endings"), array('where', 'identifier', 'citation'))) $ret['report'] = $report_file;
+            return $ret;
+        }
         foreach(array_slice($report, 0, 10) as $line) echo "    " . mb_substr($line, 0, 150) . "\n";
-        $ret['report'] = self::history_dir('sources') . "sources_{$concept_id}_compare_zenodo_record{$latest['id']}_" . date("Ymd_His") . ".tsv";
+        $ret['report'] = $report_file;
         file_put_contents($ret['report'], "where\tidentifier\tcitation\n" . implode("\n", $report) . "\n");
+        Functions::prepend_report_header($ret['report'], $header(number_format($only_local) . " rows only in our master, " . number_format($only_zenodo) . " only on Zenodo, "
+            . number_format(count($diff_ids)) . " identifiers with a different citation"));
         echo "All differences saved in: [{$ret['report']}]\n";
         if(!$same_version) echo "Zenodo has a newer version than ours: download it and sync before uploading (see sync_zenodo_references).\n";
         else echo "Zenodo hasn't changed since our download, so these are our own changes (rows added, changed or deleted): "

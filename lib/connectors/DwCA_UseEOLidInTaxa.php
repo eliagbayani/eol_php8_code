@@ -75,7 +75,7 @@ class DwCA_UseEOLidInTaxa
             self::process_table($meta, 'write_other_extensions', 'document');
         }
         if(@$this->merged_taxa_count) echo "\nWARNING: ".$this->merged_taxa_count." taxon row(s) merged into another taxon with the same EOLid. See debug file in [neo4j_debug/].\n";
-        if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_debug_folder); //works OK
+        Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_debug_folder, array("Dataset: {$this->resource_id}")); // (Dec 10, 2026) always written, starting with when this run was
     }
     /* working but may not be needed anymore
     private function get_DH_info_4EOLids()

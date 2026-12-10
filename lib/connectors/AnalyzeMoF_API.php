@@ -114,11 +114,11 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   References: identifier replaced by DOI_URL          - counts by Full Reference Search status, merged rows
   Rows deleted (MoF and associations), by reason      - (Nov 30, 2026) each reason with its number of rows, and the total
   (Nov 30, 2026) The Undefined/EOL value term sections give each term with the number of rows it deleted, e.g. "...Ash_content  (rows: 121)".
-Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_[date].tsv (only if any): table, measurementID or
+Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_[date].tsv (every run, from Dec 10, 2026: starts with "# Run:" and "# Result:" lines; no row = header only): table, measurementID or
   associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
   (Dec 8, 2026) Each run first removes the resource's earlier deleted_rows and warning_rows files (any date), so none is left out of date.
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
-Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (only if any), same columns
+Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (every run, like the deleted rows), same columns
   with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
   (Dec 5, 2026, associations spec E) a measurementType that is an `association` term with a `value` term in measurementValue, e.g. "have host: vertebrates":
   kept as a regular trait. With an empty or non-value measurementValue it is deleted ("mType is an EOL association term, but measurementValue is not a value term").
@@ -141,6 +141,11 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class AnalyzeMoF_API
 {
+    // (Dec 10, 2026) the column rows of the two row reports (written even with no row, see write_row_report_headers())
+    const DELETED_ROWS_COLUMNS = array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'reason');
+    const WARNING_ROWS_COLUMNS = array('table', 'measurementID', 'occurrenceID', 'measurementType', 'measurementValue', 'parentMeasurementID', 'warning');
+    const REFERENCES_DOI_COLUMNS = array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference');
+
     function __construct($archive_builder, $resource_id, $archive_path, $frs_options = array(), $options = array())
     {
         $this->resource_id = $resource_id;
@@ -254,6 +259,8 @@ class AnalyzeMoF_API
         $tbl = "http://rs.tdwg.org/dwc/terms/occurrence";           if($meta = @$tables[$tbl][0]) self::process_table($meta, 'collect_mof_refs', 'occurrence'); // (Nov 29, 2026) the kept occurrences
         unset($this->kept_oID);
         $tbl = "http://eol.org/schema/reference/reference";         if($meta = @$tables[$tbl][0]) self::lookup_reference_DOIs($meta);
+        else Functions::prepend_report_header($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_references_DOI_" . date("Y-m-d") . ".tsv",
+                 array("Dataset: {$this->resource_id}", "Result: no reference table in this DwCA, nothing looked up"), self::REFERENCES_DOI_COLUMNS); // (Dec 10, 2026) a report every run
 
         // --------------------- 2nd pass: write extensions, excluding every record linked to a deleted occurrence or deleted parent measurement
         $this->ref_written = array(); $this->ref_merged = 0; $this->ref_uses_out = array(); // ref_uses_out: the reference IDs the written rows use (for the orphan check)
@@ -312,8 +319,22 @@ class AnalyzeMoF_API
         // $this->archive_builder->finalize(TRUE);
 
         // */
-        if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_analyzed_folder);
+        self::write_row_report_headers();
+        // (Dec 10, 2026) always written, starting with when this run was
+        Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_analyzed_folder,
+            array("Dataset: {$this->resource_id}", "Result: " . number_format(array_sum((array) $this->deleted_counts)) . " rows deleted, "
+                  . number_format(array_sum((array) $this->warning_counts)) . " rows kept with a warning"));
         unset($this->debug);
+    }
+    private function write_row_report_headers()
+    {   // (Dec 10, 2026) the deleted-rows and warning-rows reports are written on every run, each starting with when the run was and its total,
+        // so an old report can never look like the current one; with no row, the report is the header and the column row only.
+        // (Each run first removes the earlier ones, see remove_old_row_reports().)
+        $base = $this->neo4j_analyzed_folder . "/" . $this->resource_id;
+        Functions::prepend_report_header("{$base}_deleted_rows_" . date("Y-m-d") . ".tsv",
+            array("Dataset: {$this->resource_id}", "Result: " . number_format(array_sum((array) $this->deleted_counts)) . " rows deleted"), self::DELETED_ROWS_COLUMNS);
+        Functions::prepend_report_header("{$base}_warning_rows_" . date("Y-m-d") . ".tsv",
+            array("Dataset: {$this->resource_id}", "Result: " . number_format(array_sum((array) $this->warning_counts)) . " rows kept with a warning"), self::WARNING_ROWS_COLUMNS);
     }
     private function lookup_reference_DOIs($meta)
     {   // Pass 0: the DOI of every reference, by Full Reference Search (same code, same cache). Fills $this->ref_map (old identifier => DOI_URL)
@@ -328,7 +349,8 @@ class AnalyzeMoF_API
         $this->frs->report_open($this->resource_id . "_reference"); // the tool's own report + guide, in Reference_maintenance/
         $file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_references_DOI_" . date("Y-m-d") . ".tsv";
         $this->ref_tsv = fopen($file, 'w');
-        fwrite($this->ref_tsv, implode("\t", array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference')) . "\n");
+        fwrite($this->ref_tsv, implode("\t", self::REFERENCES_DOI_COLUMNS) . "\n");
+        $this->ref_tsv_file = $file;
         $this->ref_counts = array(); $this->frs_stopped = false; $this->ref_done = 0;
         // the estimate, before the first call to CrossRef: how many references are new (about 3 seconds each) and how many are cached
         self::load_master_ids(); // (Nov 30, 2026) before the estimate: a reference already in the master isn't searched
@@ -343,6 +365,8 @@ class AnalyzeMoF_API
         $this->ref_modulo = ($this->line_counts[$meta->file_uri] >= 100000) ? 1000 : 100; // (Dec 5, 2026) "references: N done" every 1,000 for a reference.tab of 100,000 rows or more, else every 100
         self::process_table($meta, 'collect_ref', 'reference');
         fclose($this->ref_tsv);
+        $by = array(); foreach((array) $this->ref_counts as $status => $n) $by[] = "$status " . number_format($n);
+        Functions::prepend_report_header($this->ref_tsv_file, array("Dataset: {$this->resource_id}", "Result: " . number_format($this->ref_done) . " references looked up" . ($by ? " (" . implode(', ', $by) . ")" : ''))); // (Dec 10, 2026)
         $frs_report = $this->frs->report_close("reference.tab of " . $this->resource_id . " (analyze_MoF)");
         unset($this->frs, $this->ref_tsv);
         if($frs_report) $this->debug['References: identifier replaced by DOI_URL']["Full Reference Search report: " . basename($frs_report['file']) . " (+ _guide.txt) in Reference_maintenance/"] = '';
@@ -490,8 +514,8 @@ class AnalyzeMoF_API
         return true;
     }
     private function remove_old_row_reports()
-    {   // (Dec 8, 2026) remove this resource's earlier deleted-rows and warning-rows files, of any date: each run writes them again only if
-        // it has such rows, so an older one would describe rows this run kept. The debug and references_DOI reports are written every run.
+    {   // (Dec 8, 2026) remove this resource's earlier deleted-rows and warning-rows files, of any date, so an older one can't describe rows
+        // this run kept. (Dec 10, 2026) each run then writes both again, always, see write_row_report_headers(); so do the debug and references_DOI reports.
         foreach(array('deleted_rows', 'warning_rows') as $kind) {
             foreach((array) glob($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_{$kind}_*.tsv") as $f) {
                 if(!preg_match('/_' . $kind . '_\d{4}-\d{2}-\d{2}\.tsv$/', $f)) continue;
@@ -518,7 +542,7 @@ class AnalyzeMoF_API
         if(!$this->deleted_fh) {
             $this->deleted_file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_deleted_rows_" . date("Y-m-d") . ".tsv";
             $this->deleted_fh = fopen($this->deleted_file, 'w');
-            fwrite($this->deleted_fh, implode("\t", array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'reason')) . "\n");
+            fwrite($this->deleted_fh, implode("\t", self::DELETED_ROWS_COLUMNS) . "\n");
         }
         $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
         fwrite($this->deleted_fh, implode("\t", array_map($clean, array_merge($row, array($why)))) . "\n");
@@ -552,7 +576,7 @@ class AnalyzeMoF_API
         if(!$this->warning_fh) {
             $this->warning_file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_warning_rows_" . date("Y-m-d") . ".tsv";
             $this->warning_fh = fopen($this->warning_file, 'w');
-            fwrite($this->warning_fh, implode("\t", array('table', 'measurementID', 'occurrenceID', 'measurementType', 'measurementValue', 'parentMeasurementID', 'warning')) . "\n");
+            fwrite($this->warning_fh, implode("\t", self::WARNING_ROWS_COLUMNS) . "\n");
         }
         $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
         $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);

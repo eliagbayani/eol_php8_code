@@ -30,7 +30,7 @@ class ZenodoTraitBankAPI
                                       '23073330' => array('taxon.txt.zip' => 'taxon.txt', 'traits.tsv.zip' => 'traits.tsv'));
 
     // Local working copy of the GitHub repo EOL/unmappable_reference_identifiers. Each time our unmappable_identifiers.tsv or our
-    // master sources.tsv changes, it is copied here by copy_to_github_folder().
+    // master sources.tsv changes, it is copied here by copy_to_github_folder() (the master gzipped, as sources.tsv.gz, since Dec 11, 2026).
     const GITHUB_COPY_FOLDER = '/Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/';
 
     public $last_upload_status = ''; // set by upload_new_version_to_zenodo(): draft, published, dry_run, unchanged or error
@@ -539,7 +539,7 @@ class ZenodoTraitBankAPI
         return $ret;
     }
     function copy_to_github_folder($file)
-    {   // copies $file to GITHUB_COPY_FOLDER (same file name), but only if it is one of the 2 files kept there:
+    {   // copies $file to GITHUB_COPY_FOLDER (same file name; the master as sources.tsv.gz), but only if it is one of the 2 files kept there:
         //   CONTENT_RESOURCE_LOCAL_PATH/unmappable_identifiers.tsv
         //   our master sources: CONTENT_RESOURCE_LOCAL_PATH/TB_files/22776838_*/input_files/sources.tsv
         // other files (e.g. test copies) are ignored. Returns the path of the copy, or false.
@@ -549,12 +549,27 @@ class ZenodoTraitBankAPI
         $tracked = ($real === "$base/unmappable_identifiers.tsv")
                 || preg_match('#^' . preg_quote("$base/TB_files/", '#') . '22776838_[^/]+/input_files/sources\.tsv$#', $real);
         if (!$tracked) return false;
-        $dest = static::GITHUB_COPY_FOLDER . basename($real);
+        // (Dec 11, 2026) the master goes to the repo gzipped, as sources.tsv.gz (77,646 rows after the FishBase references were added).
+        // gzencode() writes no file name and no time stamp, so the same master always gives the same .gz: no git change unless the master changed.
+        $gzip = (basename($real) === 'sources.tsv');
+        $dest = static::GITHUB_COPY_FOLDER . basename($real) . ($gzip ? '.gz' : '');
         if (!is_dir(static::GITHUB_COPY_FOLDER)) { echo "NOTE: GitHub folder not found, [" . basename($real) . "] not copied: [" . static::GITHUB_COPY_FOLDER . "]\n"; return false; }
-        if (is_file($dest) && md5_file($dest) === md5_file($real)) { echo "GitHub folder copy already up to date: [$dest]\n"; return $dest; }
-        $tmp = "$dest.tmp"; // copy to a temp file first, so a failed copy can't leave a half-written file
-        if (!copy($real, $tmp) || !rename($tmp, $dest)) { @unlink($tmp); echo "ERROR: Cannot copy [$real] to [$dest]\n"; return false; }
-        echo "Copied to GitHub folder: [$dest]\n";
+        $md5_real = md5_file($real);
+        $md5_dest = !is_file($dest) ? '' : ($gzip ? md5((string) @gzdecode((string) file_get_contents($dest))) : md5_file($dest)); // for the .gz: md5 of what it unzips to
+        if ($md5_dest === $md5_real) echo "GitHub folder copy already up to date: [$dest]\n";
+        else {
+            $tmp = "$dest.tmp"; // write to a temp file first, so a failed copy can't leave a half-written file
+            if ($gzip) {
+                $gz = gzencode((string) file_get_contents($real), 9);
+                $ok = $gz !== false && md5((string) gzdecode($gz)) === $md5_real && file_put_contents($tmp, $gz) === strlen($gz) && rename($tmp, $dest);
+            }
+            else $ok = copy($real, $tmp) && rename($tmp, $dest);
+            if (!$ok) { @unlink($tmp); echo "ERROR: Cannot " . ($gzip ? "gzip" : "copy") . " [$real] to [$dest]\n"; return false; }
+            echo ($gzip ? "Gzipped" : "Copied") . " to GitHub folder: [$dest]\n";
+        }
+        $plain = static::GITHUB_COPY_FOLDER . basename($real);
+        if ($gzip && is_file($plain)) echo "NOTE: the plain [" . basename($real) . "] is still in the GitHub folder. The repo now keeps [" . basename($dest) . "] instead; "
+                                        . "remove the plain one from the repo with: cd \"" . static::GITHUB_COPY_FOLDER . "\" && git rm " . basename($real) . "\n";
         return $dest;
     }
     protected function compare_with_zenodo_copy($local_file, $zenodo_copy)

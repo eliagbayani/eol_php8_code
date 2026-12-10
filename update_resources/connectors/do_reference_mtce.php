@@ -124,7 +124,7 @@ Leaving out "publish": 1 in step 2 stops at a draft for review on Zenodo.
 
 
 
-Note: every time unmappable_identifiers.tsv or our master sources.tsv changes, it is also copied to
+Note: every time unmappable_identifiers.tsv or our master sources.tsv changes, it is also copied (the master gzipped, as sources.tsv.gz) to
 /Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");

@@ -33,8 +33,9 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       Without a row, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
       It isn't a command-line parameter: "source_citation" on the command line is an ERROR.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
-      as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master.tsv, or without "concept_id", the word before the
-      first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv. Written every run (header only if none is new).
+      as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master_[date].tsv, or without "concept_id", the word before the
+      first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv. Written every run (header only if none is new).
+      (Dec 10, 2026) the date is in its name (was undated), and each run also writes its zip: FishBase_new_to_be_added_to_master_[date].tsv.zip.
     - The first two are the same: "source" is the input file's name in CONTENT_RESOURCE_LOCAL_PATH (no folder); the output folder and the report
       are named from it. If "source" and "concept_id"/"supplied_name" are both given, they must name the same file.
     - (Nov 28, 2026) "source" alone is enough, and can be any legacy DwCA [name].tar.gz (letters, digits, _ and -): "concept_id" and

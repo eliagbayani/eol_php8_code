@@ -197,7 +197,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(is_dir($this->conv_out_dir)) self::empty_folder_keep_analyzed($this->conv_out_dir); // (Dec 7, 2026) keeps neo4j_analyzed/ (analyze_MoF's reports)
         if(!mkdir($this->conv_out_dir . "input_files/", 0775, true)) self::conv_exit("Cannot create folder [{$this->conv_out_dir}input_files/].");
         // (Dec 10, 2026) this dataset's reports go in its own debug/ (was the TB_files_from_DwCA/ root), e.g. TB_files_from_DwCA/FishBase_TraitBank/debug/:
-        //   [name]_convert_debug_[date].txt, [name]_convert_associations_not_written_[date].tsv, [prefix]_new_to_be_added_to_master.tsv.
+        //   [name]_convert_debug_[date].txt, [name]_convert_associations_not_written_[date].tsv, [prefix]_new_to_be_added_to_master_[date].tsv and its .tsv.zip.
         //   Kept from run to run (empty_folder_keep_analyzed() keeps debug/), like TB_files/X_TraitBank/debug/.
         $this->conv_debug_dir = $this->conv_out_dir . "debug";
         if(!is_dir($this->conv_debug_dir)) { @mkdir($this->conv_debug_dir, 0777, true); @chmod($this->conv_debug_dir, 0777); } // writable by both the web and the Jenkins containers
@@ -220,10 +220,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         Functions::start_print_debug($this->conv_debug, $name . "_convert", $this->conv_debug_dir, array("Dataset: $name (from $source)", "Output: {$this->conv_out_dir}input_files/"));
         $report = "{$this->conv_debug_dir}/{$name}_convert_debug_" . date('Y-m-d') . ".txt";
         self::conv_sources_summary($report); // (Nov 28, 2026) the 3 tables, on screen and at the end of the report
-        // (Dec 1, 2026) Table 1's "new, to be added to master" rows as their own file, next to the report: [concept_id]_new_to_be_added_to_master.tsv,
-        // or without "concept_id", the word before the first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master.tsv
+        // (Dec 1, 2026) Table 1's "new, to be added to master" rows as their own file, next to the report: [concept_id]_new_to_be_added_to_master_[date].tsv,
+        // or without "concept_id", the word before the first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv
+        // (Dec 10, 2026) with the date in its name (was undated, so each run overwrote the last), and a zip of it: [same name].tsv.zip
         $prefix = $concept_id !== '' ? $concept_id : strtok($source, '_');
-        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "{$this->conv_debug_dir}/{$prefix}_new_to_be_added_to_master.tsv", $report);
+        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "{$this->conv_debug_dir}/{$prefix}_new_to_be_added_to_master_" . date('Y-m-d') . ".tsv", $report);
         echo "\nReport: [$report]\nDone: [{$this->conv_out_dir}input_files/]\n";
         return array('Taxon' => $this->conv_out_dir . "input_files/Taxon.tsv", 'Traits' => $this->conv_out_dir . "input_files/Traits.tsv",
                      'Sources' => $this->conv_out_dir . "input_files/Sources.tsv");
@@ -859,6 +860,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     private function conv_write_new_to_master($sources_file, $out_file, $report_file)
     {   // (Dec 1, 2026) the Sources.tsv rows not in the master sources.tsv (the same test as Table 1's "new, to be added to master"), in Sources.tsv's
         // order, as identifier + citation (ready for References Maintenance's "Citations to add"). Written every run, header only when none is new.
+        // No "# Run:" header lines (it is used as-is): its name has the date. (Dec 10, 2026) also zipped, to $out_file.zip, e.g. to send it.
         $in = Functions::file_open($sources_file, "r");
         $out = Functions::file_open($out_file, "w");
         fwrite($out, "identifier\tcitation\n");
@@ -870,7 +872,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             fwrite($out, rtrim($line, "\r\n") . "\n"); $n++;
         }
         fclose($in); fclose($out);
-        $l = "New, to be added to the master: " . number_format($n) . " rows -> [$out_file]" . (empty($this->conv_master_found) ? " (the master sources.tsv was not found: all rows counted as new)" : '');
+        $zipped = self::make_zip_of_file($out_file, "$out_file.zip"); // (Dec 10, 2026) one entry, named as the .tsv (same helper as sources.tsv.zip)
+        if(!$zipped) echo "\nWARNING: cannot zip [$out_file]; the .tsv is fine.\n";
+        $l = "New, to be added to the master: " . number_format($n) . " rows -> [$out_file]" . ($zipped ? " (zipped: [" . basename($out_file) . ".zip])" : '') . (empty($this->conv_master_found) ? " (the master sources.tsv was not found: all rows counted as new)" : '');
         echo "\n$l\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }

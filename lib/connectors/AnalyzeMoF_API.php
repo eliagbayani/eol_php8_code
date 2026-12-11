@@ -123,7 +123,9 @@ Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_
   (Dec 5, 2026, associations spec E) a measurementType that is an `association` term with a `value` term in measurementValue, e.g. "have host: vertebrates":
   kept as a regular trait. With an empty or non-value measurementValue it is deleted ("mType is an EOL association term, but measurementValue is not a value term").
   (Dec 7, 2026) a measurementType that is a `value` term, on a trait row or a context/child row (e.g. Body Type's https://www.wikidata.org/entity/Q13415392).
-  Debug report section: "Rows kept with a warning (MoF), by warning".
+  (Dec 11, 2026) Every value blanked by rule 7, one line per value: table MoF, association or occurrence, the row's IDs, and the warning
+  "blanked [field] (URI not in EOL values): [URI]". The row itself is kept. For an occurrence, the measurementID column has the measurementIDs of its MoF rows. Columns named like the deleted rows', since association and occurrence rows are in it too.
+  Debug report section: "Rows kept with a warning (MoF, plus blanked values), by warning" (the blanked ones counted by field).
 
 Passes:
   Pass 0 ('collect_occ') - reads the occurrenceIDs of the occurrence table (for rule 8).
@@ -143,7 +145,8 @@ class AnalyzeMoF_API
 {
     // (Dec 10, 2026) the column rows of the two row reports (written even with no row, see write_row_report_headers())
     const DELETED_ROWS_COLUMNS = array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'reason');
-    const WARNING_ROWS_COLUMNS = array('table', 'measurementID', 'occurrenceID', 'measurementType', 'measurementValue', 'parentMeasurementID', 'warning');
+    // (Dec 11, 2026) the warning-rows report also lists every blanked value (MoF, association and occurrence rows), so the columns name both kinds of row, like DELETED_ROWS_COLUMNS
+    const WARNING_ROWS_COLUMNS = array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'warning');
     const REFERENCES_DOI_COLUMNS = array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference');
 
     function __construct($archive_builder, $resource_id, $archive_path, $frs_options = array(), $options = array())
@@ -219,6 +222,7 @@ class AnalyzeMoF_API
             'association' => array('measurementDeterminedBy'),
             'occurrence'  => array('sex', 'lifeStage', 'reproductiveCondition', 'establishmentMeans', 'physiologicalState', 'bodyPart'));
         $this->blanked = array();       // "class.field" => array(uri => number of records blanked)
+        $this->occ_to_blank = array();  // (Dec 11, 2026) occurrenceID => measurementIDs of its kept MoF rows, for the occurrences rule 7 blanks a value of
         $this->child_parent = array();  // measurementID => parentMeasurementID
         // Rule 8: occurrenceIDs present in the occurrence table; MoF rows pointing to any other occurrenceID are deleted.
         // If the archive has no occurrence table, rule 8 is not applied (false).
@@ -305,8 +309,8 @@ class AnalyzeMoF_API
             fclose($this->warning_fh); $this->warning_fh = null;
             $n = array_sum($this->warning_counts); arsort($this->warning_counts);
             echo "\nRows kept with a warning: [" . number_format($n) . "], every one with its warning: [{$this->warning_file}]";
-            $this->debug['Rows kept with a warning (MoF), by warning']["total: " . number_format($n) . "; every row: " . basename($this->warning_file) . " in " . $this->neo4j_analyzed_folder . "/"] = '';
-            foreach($this->warning_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows kept with a warning (MoF), by warning']["$why  (rows: " . number_format($rows) . ")"] = ''; }
+            $this->debug['Rows kept with a warning (MoF, plus blanked values), by warning']["total: " . number_format($n) . "; every row: " . basename($this->warning_file) . " in " . $this->neo4j_analyzed_folder . "/"] = '';
+            foreach($this->warning_counts as $why => $rows) { echo "\n  $why: " . number_format($rows); $this->debug['Rows kept with a warning (MoF, plus blanked values), by warning']["$why  (rows: " . number_format($rows) . ")"] = ''; }
         }
         else echo "\nRows kept with a warning: [0]";
         foreach($this->blanked as $class_field => $uris) {
@@ -573,12 +577,28 @@ class AnalyzeMoF_API
         $why = array(); foreach($warnings as $k => $uri) $why[] = "$k: $uri";
         $why = implode('; ', $why);
         @$this->warning_counts[$why]++;
+        self::write_warning_row(array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why));
+    }
+    private function log_blanked_row($class, $rec, $field, $uri)
+    {   // (Dec 11, 2026) a value blanked by rule 7 (URI not in EOL values): the row is kept, so it goes to the warning-rows report, one line per blanked value.
+        // Counted by field (not by URI) in the summary; the counts by URI stay in the main report ("Blanked [class.field]").
+        @$this->warning_counts["blanked $class.$field (URI not in EOL values)"]++;
+        $why = "blanked $field (URI not in EOL values): $uri";
+        if($class == 'association') $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why);
+        elseif($class == 'occurrence') { // the measurementIDs of its kept MoF rows (Traits.tsv has no occurrenceID), joined with '|'
+            $mIDs = (array) @$this->occ_to_blank[(string) @$rec['occurrenceID']];
+            $row = array('occurrence', implode('|', $mIDs), @$rec['occurrenceID'], '', '', '', $why);
+        }
+        else $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
+        self::write_warning_row($row);
+    }
+    private function write_warning_row($row)
+    {   // one line of the warning-rows report; the file and its column row are made with the first line
         if(!$this->warning_fh) {
             $this->warning_file = $this->neo4j_analyzed_folder . "/" . $this->resource_id . "_warning_rows_" . date("Y-m-d") . ".tsv";
             $this->warning_fh = fopen($this->warning_file, 'w');
             fwrite($this->warning_fh, implode("\t", self::WARNING_ROWS_COLUMNS) . "\n");
         }
-        $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
         $clean = fn($x) => str_replace(array("\t", "\r", "\n"), ' ', (string) $x);
         fwrite($this->warning_fh, implode("\t", array_map($clean, $row)) . "\n");
     }
@@ -708,6 +728,11 @@ class AnalyzeMoF_API
             //=========================================================================================================
             if($what == 'collect_occ') { // 0: occurrenceIDs present in the occurrence table (rule 8)
                 if($oID = @$rec['occurrenceID']) $this->occ_exists[$oID] = '';
+                // (Dec 11, 2026) the occurrences that rule 7 will blank a value of: their MoF rows' measurementIDs go in the warning-rows report (log_blanked_row())
+                if($oID) foreach($this->blank_fields['occurrence'] as $field) {
+                    $val = trim((string) @$rec[$field]);
+                    if(substr($val, 0, 4) == 'http' && !isset($this->eol_term_values[$val])) { $this->occ_to_blank[$oID] = array(); break; }
+                }
                 continue;
             }
             //=========================================================================================================
@@ -721,6 +746,7 @@ class AnalyzeMoF_API
                     if($w = self::mof_warnings($rec)) self::log_warning_row($rec, $w); // (Dec 6, 2026) kept, with a warning
                     // MoF is kept: its occurrence must be kept too.
                     if($oID) $this->used_oID[$oID] = '';
+                    if($oID && isset($this->occ_to_blank[$oID]) && (string) @$rec['measurementID'] !== '') $this->occ_to_blank[$oID][] = $rec['measurementID']; // (Dec 11, 2026)
                 }
                 if($class == "association") {
                     // Skip only the association that has the undefined associationType.
@@ -757,6 +783,7 @@ class AnalyzeMoF_API
                     $val = trim((string) @$rec[$field]);
                     if(substr($val, 0, 4) == 'http' && !isset($this->eol_term_values[$val])) {
                         @$this->blanked["$class.$field"][$val]++;
+                        self::log_blanked_row($class, $rec, $field, $val); // (Dec 11, 2026) every blanked value, with its row, in the warning-rows report
                         $rec[$field] = '';
                     }
                 }

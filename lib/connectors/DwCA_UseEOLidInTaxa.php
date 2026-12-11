@@ -75,6 +75,7 @@ class DwCA_UseEOLidInTaxa
             self::process_table($meta, 'write_other_extensions', 'document');
         }
         if(@$this->merged_taxa_count) echo "\nWARNING: ".$this->merged_taxa_count." taxon row(s) merged into another taxon with the same EOLid. See debug file in [neo4j_debug/].\n";
+        if(@$this->shared_EOLid_count) echo "\nNOTE: ".$this->shared_EOLid_count." taxon row(s) share an EOLid with another taxon; each keeps its own taxonID and traits. See debug file in [neo4j_debug/].\n";
         Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_debug_folder, array("Dataset: {$this->resource_id}")); // (Dec 10, 2026) always written, starting with when this run was
     }
     /* working but may not be needed anymore
@@ -142,9 +143,15 @@ class DwCA_UseEOLidInTaxa
                 if($new_taxonID = $this->taxonID_EOLid[$taxonID]) { //there is EOLid for this taxon
                     if(isset($this->unique_taxonID[$new_taxonID])) {
                         $kept = $this->unique_taxonID[$new_taxonID];
-                        $this->debug['Taxa merged, same EOLid: taxon row dropped, its occurrences now under the kept taxon']["EOLid $new_taxonID | kept: $kept"][$taxonID] = '';
-                        @$this->merged_taxa_count++;
-                        if($this->params['resource_type'] != 'TB_dwca') continue; //prevented duplicate taxonIDs, which is possible e.g. Globi DwCA.
+                        if($this->params['resource_type'] != 'TB_dwca') {
+                            $this->debug['Taxa merged, same EOLid: taxon row dropped, its occurrences now under the kept taxon']["EOLid $new_taxonID | kept: $kept"][$taxonID] = '';
+                            @$this->merged_taxa_count++;
+                            continue; //prevented duplicate taxonIDs, which is possible e.g. Globi DwCA.
+                        }
+                        // (Dec 11, 2026) TB_dwca: the taxon keeps its own taxonID, and so do its occurrences (see final_taxonID()); only the EOLid (taxonKey) is shared.
+                        // Before, its occurrences were given the EOLid, i.e. the other taxon's taxonID, so its traits were written under the other taxon in Traits.tsv.
+                        $this->debug['Taxa sharing an EOLid with another taxon: each keeps its own taxonID and traits (TB_dwca)']["EOLid $new_taxonID | taxonID $kept"][$taxonID] = '';
+                        @$this->shared_EOLid_count++;
                     }
                     else {
                         $this->unique_taxonID[$new_taxonID] = $taxonID; //remembers the kept source taxonID, for the debug above
@@ -167,10 +174,11 @@ class DwCA_UseEOLidInTaxa
                     else $rec['http://rs.tdwg.org/dwc/terms/parentNameUsageID'] = ''; //since there is no EOLid for this parentID, we set it to blank.
                 }
                 $rec = self::format_taxonRemarks($rec);
+                $this->final_taxonID[$taxonID] = $rec['http://rs.tdwg.org/dwc/terms/taxonID']; // (Dec 11, 2026) the taxonID this taxon is written with, for final_taxonID()
                 self::write_2archive($rec, 'taxon'); continue;                
             }
             if ($what == 'write_occurrence') {
-                if($new_taxonID = @$this->taxonID_EOLid[$taxonID]) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
+                if($new_taxonID = self::final_taxonID($taxonID)) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
                 else {
                     if($this->params['resource_type'] != 'TB_dwca') {
                         @$this->debug['Taxa in Occur.tab has no EOLid'][$taxonID] = '';
@@ -200,7 +208,7 @@ class DwCA_UseEOLidInTaxa
             if ($what == 'write_other_extensions') {
                 if($class == 'document') {
                     if($rec['http://purl.org/dc/terms/type'] == 'http://purl.org/dc/dcmitype/Text') {
-                        if($new_taxonID = @$this->taxonID_EOLid[$taxonID]) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
+                        if($new_taxonID = self::final_taxonID($taxonID)) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
                         else {
                             if($this->params['resource_type'] != 'TB_dwca') {
                                 @$this->debug["Taxa in $class .tab has no EOLid"][$taxonID] = '';                            
@@ -211,7 +219,7 @@ class DwCA_UseEOLidInTaxa
                     else continue; //non-text is excluded as well
                 }
                 elseif($class == 'vernacular') {
-                    if($new_taxonID = @$this->taxonID_EOLid[$taxonID]) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
+                    if($new_taxonID = self::final_taxonID($taxonID)) $rec['http://rs.tdwg.org/dwc/terms/taxonID'] = $new_taxonID;
                     else {
                         if($this->params['resource_type'] != 'TB_dwca') {
                             @$this->debug["Taxa in $class .tab has no EOLid"][$taxonID] = '';
@@ -223,6 +231,13 @@ class DwCA_UseEOLidInTaxa
             }
             // if($i >= 100) break; //dev only
         }
+    }
+    private function final_taxonID($taxonID)
+    {   // (Dec 11, 2026) the taxonID an occurrence (or vernacular, text object) of this taxon gets: its taxon's EOLid, as before, except for TB_dwca,
+        // where it is the taxonID its taxon was written with. That is the EOLid, unless another taxon of the dataset already has that EOLid:
+        // then the taxon keeps its own taxonID, and its traits stay with it (as the legacy DwCAs already do).
+        if($this->params['resource_type'] == 'TB_dwca' && isset($this->final_taxonID[$taxonID])) return $this->final_taxonID[$taxonID];
+        return @$this->taxonID_EOLid[$taxonID];
     }
     private function format_taxonRemarks($rec)
     {

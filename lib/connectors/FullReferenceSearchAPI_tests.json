@@ -3084,6 +3084,17 @@
     "requires": "author_title_checks"
    },
    "why": "Found only by the second search without the year: CrossRef dates Acta Mycologica's 2005 papers 2014 (when the DOIs were registered). Protects the other-year search."
+  },
+  {
+   "id": "fishbase-randall-reef-shore-fishes-south-pacific",
+   "source": "FishBase analyze_MoF run of Dec 11, 2026 (Ref. 54980; the 11 DOIs note to the Data Managers)",
+   "full_reference": "Randall, J.E. Reef and shore fishes of the South Pacific. New Caledonia to Tahiti and the Pitcairn Islands. University of Hawaii Press, Honolulu, Hawaii. 720 p. (Ref. 54980)",
+   "expect": {
+    "status": "not found",
+    "DOI": "",
+    "requires": "author_title_checks"
+   },
+   "why": "Not 'Shore Fishes of Hawaii' (10.1515/9780824844479), another Randall book: all its title words are in the citation, but 'Hawaii' only in the publisher's name, far from 'shore fishes'. The title words must be close together (title_near_share(), Dec 11, 2026)."
   }
  ]
 }

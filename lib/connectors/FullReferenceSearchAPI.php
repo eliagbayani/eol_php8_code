@@ -512,6 +512,11 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
                        when the candidate is in a journal, the journal is named in the citation. Books like "Kofoid & Swezy 1921" have BHL DOIs in CrossRef.
                        Not 80%: "Allobates zaparo" (IUCN) then got "Allobates alessandroi: IUCN SSC Amphibian Specialist Group" (86%), and Micha et al. another Azolla paper (83%). */
                     $share = self::title_share($full_reference, (string) @$item['title'][0]);
+                    // (Dec 11, 2026) CrossRef's title words must also be close together in the citation, as a title is: not some in the title and
+                    // the rest in the publisher or place. FishBase Ref. 54980, Randall "Reef and shore fishes of the South Pacific ... University of
+                    // Hawaii Press, Honolulu, Hawaii" got "Shore Fishes of Hawaii" (10.1515/9780824844479, another book): 100% of its words, but
+                    // "Hawaii" only in the publisher's name. See title_near_share().
+                    if($share !== null) $share = min($share, (float) self::title_near_share($full_reference, (string) @$item['title'][0]));
                     $jshare = self::title_share($full_reference, (string) @$item['container-title'][0], 1);
                     // (Nov 19, 2026) the container must be named only for a journal article: a book chapter's container is a book or series
                     // the citation often doesn't name, e.g. Bradshaw 1981 "Pages 1395-1434 in A. Keast, editor. Ecological Biogeography of Australia" in "Monographiae Biologicae"
@@ -920,6 +925,25 @@ class FullReferenceSearchAPI extends GenerateTB_Files_Functions
         if(!$tw || count($tw) < $min_words) return null;
         $cw = array_flip(self::words($citation));
         return count(array_filter($tw, fn($w) => isset($cw[$w]))) / count($tw);
+    }
+    private static function title_near_share($citation, $title, $min_words = 3)
+    {   /* (Dec 11, 2026) like title_share(), but counting only CrossRef's title words found close together in the citation: the best share in any
+           stretch of the citation's words as long as twice the title (at least 6 words), so a few extra words inside the title still count.
+           "Shore Fishes of Hawaii" in "Randall, J.E. Reef and shore fishes of the South Pacific. New Caledonia to Tahiti and the Pitcairn Islands.
+           University of Hawaii Press, Honolulu, Hawaii.": "shore fishes" are together, but "Hawaii" is 10 words later -> 67%, not 100%.
+           null for a title of fewer than $min_words words of 3+ letters, as title_share(). */
+        $tw = self::words(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if(!$tw || count($tw) < $min_words) return null;
+        $want = array_flip($tw);
+        $s = mb_strtolower((string) $citation); $t = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s); if($t !== false) $s = $t;
+        preg_match_all('/[a-z]{3,}/', $s, $m); $seq = $m[0]; // the citation's words in order, repeats kept (words() keeps each once)
+        $len = max(6, 2 * count($tw)); $best = 0;
+        for($i = 0, $n = count($seq); $i < $n; $i++) {
+            if(!isset($want[$seq[$i]])) continue; // a stretch starts at a title word
+            $found = array(); for($j = $i; $j < min($n, $i + $len); $j++) if(isset($want[$seq[$j]])) $found[$seq[$j]] = 1;
+            $best = max($best, count($found));
+        }
+        return $best / count($tw);
     }
     private function numbers_only_doubt($ref, $citation, $c, $item, $items, $i, &$lookups)
     {   /* (Nov 24, 2026) NUMBERS ONLY: a citation with no author and no title that CrossRef's title can be compared with, e.g. Brazilian Flora's

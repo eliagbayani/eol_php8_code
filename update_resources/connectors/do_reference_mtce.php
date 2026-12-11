@@ -68,6 +68,8 @@ php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "227
     - Creates a new version of the dataset on Zenodo with our local file (default: sources.tsv for References); other files are kept.
       (Dec 7, 2026) sources.tsv is zipped first and uploaded as sources.tsv.zip; the plain sources.tsv (and references.tsv, its old name)
       is removed from the new version. A download unzips it back to sources.tsv, so our local master stays sources.tsv.
+      (Dec 11, 2026) now gzipped, as sources.tsv.gz (the same file as in the unmappables repo); the older sources.tsv.zip is removed
+      from the new version too. Older versions with sources.tsv.zip are still read.
       Stops at a draft, to be reviewed and published on Zenodo. Optional: "file": "traits", "version": "2026-10-28",
       "dry_run_YN": 1 (only says what would be done on Zenodo: the files it would add and remove; nothing is changed).
       Stops and uploads nothing if Zenodo has changes we don't have yet (an unmerged Zenodo copy, or a newer version than our download).

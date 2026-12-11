@@ -26,7 +26,10 @@ class ZenodoTraitBankAPI
     // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
     // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
     // (Dec 9, 2026) 23073330 Botany Literature: its 2 files are 58 MB plain, about 5 MB zipped (the plain upload kept failing on a slow connection).
-    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.zip' => 'sources.tsv'),
+    // (Dec 11, 2026) the master sources.tsv is gzipped, as sources.tsv.gz (Data Managers' plan: one .gz per file, see Dec10_note_to_DM_Zenodo_gz_checksums.md).
+    // The FIRST name listed for a file is how it is uploaded; the others are still read, for older versions (records up to 25065049 have sources.tsv.zip).
+    // A .gz is made by make_gz_of_file(), a .zip by make_zip_of_file(): both give the same bytes for the same content.
+    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.gz' => 'sources.tsv', 'sources.tsv.zip' => 'sources.tsv'),
                                       '23073330' => array('taxon.txt.zip' => 'taxon.txt', 'traits.tsv.zip' => 'traits.tsv'));
 
     // Local working copy of the GitHub repo EOL/unmappable_reference_identifiers. Each time our unmappable_identifiers.tsv or our
@@ -246,9 +249,41 @@ class ZenodoTraitBankAPI
         return $dir;
     }
     function zipped_zenodo_name($concept_id, $filename)
-    {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'sources.tsv.zip'; null if not zipped
-        $zip = array_search($filename, self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), true);
+    {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'sources.tsv.gz' (Dec 11, 2026; was .zip); null if not zipped
+        $zip = array_search($filename, self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), true); // the first one listed
         return $zip === false ? null : $zip;
+    }
+    function zipped_zenodo_names($concept_id, $filename)
+    {   // (Dec 11, 2026) every compressed name of our local file on Zenodo, the upload name first, e.g. (22776838, 'sources.tsv') -> ['sources.tsv.gz', 'sources.tsv.zip']
+        return array_keys(self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), $filename, true);
+    }
+    static function compress_file($file, $dest, $entry_name = null)
+    {   // (Dec 11, 2026) $file -> $dest, as a .gz or a .zip by $dest's extension. Returns true, or false.
+        return str_ends_with($dest, '.gz') ? self::make_gz_of_file($file, $dest) : self::make_zip_of_file($file, $dest, $entry_name);
+    }
+    static function decompress_file($comp_file, $entry_name, $dest, $comp_name = null)
+    {   // (Dec 11, 2026) a .gz or a .zip ($comp_name's extension, default $comp_file's) -> $dest. For a .zip, the file $entry_name inside it. Returns true, or false.
+        return str_ends_with($comp_name ?? $comp_file, '.gz') ? self::extract_gz_file($comp_file, $dest) : self::extract_file_from_zip($comp_file, $entry_name, $dest);
+    }
+    static function make_gz_of_file($file, $gz_file)
+    {   /* (Dec 11, 2026) $file -> $gz_file, gzipped. Returns true, or false.
+           gzencode() writes no file name and no time stamp (like "gzip -n"), so the same content always gives the same .gz (same md5) and an
+           unchanged file is seen as unchanged on Zenodo. Level 9, as copy_to_github_folder(): the master's .gz on Zenodo is the same file as in the GitHub repo.
+           Checked before it is saved: the .gz must unzip back to exactly $file. */
+        if (($data = @file_get_contents($file)) === false) { echo "ERROR: Cannot read [$file]\n"; return false; }
+        $gz = gzencode($data, 9);
+        if ($gz === false || md5((string) @gzdecode($gz)) !== md5($data)) { echo "ERROR: Cannot gzip [$file]\n"; return false; }
+        $part = "$gz_file.part";
+        if (@file_put_contents($part, $gz) !== strlen($gz) || !rename($part, $gz_file)) { @unlink($part); echo "ERROR: Cannot write [$gz_file]\n"; return false; }
+        return true;
+    }
+    static function extract_gz_file($gz_file, $dest)
+    {   // (Dec 11, 2026) $gz_file -> $dest (written to $dest.part first). Returns true, or false.
+        $part = "$dest.part";
+        $data = @gzdecode((string) @file_get_contents($gz_file));
+        if ($data === false || $data === '') { echo "ERROR: Cannot unzip [$gz_file]\n"; return false; }
+        if (@file_put_contents($part, $data) !== strlen($data)) { @unlink($part); echo "ERROR: Cannot write [$dest]\n"; return false; }
+        return rename($part, $dest);
     }
     static function make_zip_of_file($file, $zip_file, $entry_name = null)
     {   /* (Dec 7, 2026) $file -> $zip_file with that one file inside, named $entry_name (default basename($file)). Returns true, or false.
@@ -292,12 +327,16 @@ class ZenodoTraitBankAPI
     private function unzip_zipped_zenodo_files($concept_id, $dest_dir)
     {   // (Dec 7, 2026) right after a download/extraction: Zenodo's sources.tsv.zip -> sources.tsv (ZIPPED_ZENODO_FILES), and the .zip is deleted,
         // before our protected copy is put back, so Zenodo's copy is saved beside the folder as usual (restore_protected_files())
+        // (Dec 11, 2026) also a .gz (sources.tsv.gz). A version with more than one, e.g. .gz and .zip: the one listed first is used, the others are deleted.
+        $done = array();
         foreach (self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array() as $zip => $name) {
             if (!is_file($dest_dir . $zip)) continue;
+            if (isset($done[$name])) { unlink($dest_dir . $zip); echo "NOTE: Zenodo's version has both [{$done[$name]}] and [$zip]: [{$done[$name]}] is used, [$zip] is ignored\n"; continue; }
             if (is_file($dest_dir . $name)) { echo "NOTE: Zenodo's version has both [$zip] and [$name]: [$zip] is used\n"; }
-            if (!self::extract_file_from_zip($dest_dir . $zip, $name, $dest_dir . $name)) { echo "ERROR: Cannot unzip Zenodo's [$zip]; it is kept as it is\n"; continue; }
+            if (!self::decompress_file($dest_dir . $zip, $name, $dest_dir . $name)) { echo "ERROR: Cannot unzip Zenodo's [$zip]; it is kept as it is\n"; continue; }
             chmod($dest_dir . $name, 0644);
             unlink($dest_dir . $zip);
+            $done[$name] = $zip;
             echo "Zenodo's [$zip] unzipped to [$name]\n";
         }
     }

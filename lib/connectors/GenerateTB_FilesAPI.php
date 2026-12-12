@@ -296,7 +296,12 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         // /* here is we assign things == dito pala
         $rec['source_taxonID'] = self::get_source_taxonID($rec['taxonRemarks']);
         $rec['taxonID'] = $rec['source_taxonID']; //overwrite
-        if(!$rec['EOLid']) {
+        if(@$rec['taxonMap'] == 'man') { // (Dec 12, 2026) the Data Managers' taxonKey, exactly as given in taxon.tsv (old_taxonKey), whatever its value; 'man' is kept
+            $rec['taxonKey'] = isset($rec['old_taxonKey']) ? $rec['old_taxonKey'] : (string) @$rec['EOLid'];
+            // several IDs: written like the others, e.g. '2719049|2719054|2719053|' -> '2719049|2719054|2719053' (no empty or padded pieces)
+            if(strpos($rec['taxonKey'], '|') !== false) $rec['taxonKey'] = implode('|', array_values(array_filter(array_map('trim', explode('|', $rec['taxonKey'])), 'strlen')));
+        }
+        elseif(!$rec['EOLid']) {
             $rec['taxonKey'] = '';
             // /* --- new
             if($val = @$rec['old_taxonKey']) { //Eli's initiative
@@ -314,6 +319,10 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
 
         if(isset($rec['higherClassification'])) {
             $rec['higherClassification'] = self::bringback_orig_higherClassification($rec['taxonID']);
+        }
+        if(isset($rec['parentNameUsageID'])) { // (Dec 12, 2026) the input's parent, like higherClassification above. Step 5 (use_EOLid_as_taxonID) set it to
+            // the parent's EOLid, or blank without one -- right for legacy DwCAs, whose taxonIDs are EOLids, but here taxonID is the input's again.
+            $rec['parentNameUsageID'] = (string) @$this->orig_taxon_input_file[$rec['taxonID']]['parentNameUsageID'];
         }
 
         $arr = array(); $arr = $rec;

@@ -321,14 +321,12 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
                 if($this->params['resource_type'] == 'legacy_dwca') $rec['EOLid'] = '';
                 elseif($this->params['resource_type'] == 'TB_dwca') {
                     $rec['taxonMap'] = @$rec['taxonMap'];
+                    /* (Dec 12, 2026) taxonMap 'man': the Data Managers set the taxonKey by hand. It is never matched or overwritten, whatever its value:
+                       a number, several (e.g. '47127905|5604672|38798'), a word (e.g. 'unmapped') or blank. Before, a 'man' row whose taxonKey wasn't
+                       a single number lost its 'man' and was matched like any other row (50 Kubitzki rows got an 'auto' taxonKey instead of theirs).
+                       Its EOLid stays as convert_new_model set it (only a numeric taxonKey becomes an EOLid); generate_TB_files writes the taxonKey as given. */
                     if($rec['taxonMap'] == 'man') {
-                        if($val = trim(@$rec['EOLid'])) {
-                            if(is_numeric($val)) {
-                                self::write_2archive($rec); @$this->debug['excluded: already has EOLid']++; continue; //if taxonMap == 'man' and with valid EOLid (taxonKey)
-                            }
-                            else $rec['taxonMap'] = ''; //literal value, invalid EOLid
-                        }
-                        else $rec['taxonMap'] = ''; //blank value, invalid EOLid
+                        self::write_2archive($rec); @$this->debug['excluded: already has EOLid']++; continue;
                     }
                     /* At this point, EOLid whether filled up or not will be computed; because taxonMap is not 'man' */
                     $rec['EOLid'] = '';

@@ -66,7 +66,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($lock) { flock($lock, LOCK_UN); fclose($lock); }
         return $result;
     }
-    const ZENODO_KEYWORD = 'TraitBank from DwCA';  // (Dec 14, 2026) every Zenodo record made from a legacy DwCA has it
+    const ZENODO_KEYWORD = parent::DWCA_KEYWORD;    // (Dec 14, 2026) 'TraitBank from DwCA': every Zenodo record made from a legacy DwCA has it (group 'from_dwca')
     const ZENODO_COMMUNITY = 'traitbank';           // https://zenodo.org/communities/traitbank/
     const ZENODO_TOOL = 'TraitBank DwCA Maintenance'; // (Dec 14, 2026) in the description's last line: -(auto uploaded by TraitBank DwCA Maintenance MM-DD-YYYY)-
     function upload_dwcaTraits_2Zenodo()

@@ -13,7 +13,15 @@ class ZenodoTraitBankAPI
         'doi', 'concept_doi', 'resource_type', 'access_right', 'license', 'creators',
         'related_identifiers', 'file_count', 'file_names', 'total_size_bytes',
         'record_url', 'concept_url', 'archive_url',
-        'views', 'unique_views', 'downloads', 'unique_downloads', 'description');
+        'views', 'unique_views', 'downloads', 'unique_downloads', 'description',
+        'keywords', 'group'); // (Dec 14, 2026) at the end, so readers by column name (GenerateCSV_NewModel, ConvertNewModel_2DwCA) aren't affected
+    /* (Dec 14, 2026) the traitbank community (https://zenodo.org/communities/traitbank/) has 3 groups of records, see traitbank_group():
+         'data_managers' - the Data Managers' datasets (22 as of Dec 2026): curated by hand on Zenodo; our pipeline READS them (refresh, 03 Generate TB Files)
+         'special'       - Sources (references), Terms and the Reference Hierarchy: SPECIAL_DATASETS
+         'from_dwca'     - Taxon.tsv + Traits.tsv converted from a legacy DwCA, keyword DWCA_KEYWORD: our pipeline WRITES them
+                           (process_legacy_dwca.php upload_dwcaTraits_2Zenodo); never downloaded or processed as a Data Managers' dataset */
+    const SPECIAL_DATASETS = array(22776838 => 'Sources', 22776577 => 'Terms', 22776209 => 'Reference Hierarchy'); // concept IDs
+    const DWCA_KEYWORD = 'TraitBank from DwCA';
 
     // Files in input_files/ that we update locally (e.g. ReferenceMaintenanceAPI adds references to sources.tsv).
     // A fresh Zenodo extraction/download keeps our local copy and saves Zenodo's copy beside the folder instead.
@@ -1444,6 +1452,12 @@ class ZenodoTraitBankAPI
         echo "Extracted $count file(s) to [$folder_name/input_files/]\n";
         return $dest_dir;
     }
+    static function traitbank_group($concept_id, $keywords = array())
+    {   // (Dec 14, 2026) which of the traitbank community's 3 groups a record is in: 'special', 'from_dwca' or 'data_managers' (see SPECIAL_DATASETS)
+        if (isset(self::SPECIAL_DATASETS[(int) $concept_id])) return 'special';
+        if (in_array(self::DWCA_KEYWORD, (array) $keywords, true)) return 'from_dwca';
+        return 'data_managers';
+    }
     function generate_Zenodo_TraitBank_datasets_inCSV()
     {   // saves all datasets (latest versions) of the Zenodo 'traitbank' community to TB_files/TraitBank_datasets.csv
         $domain  = $this->api['domain'] ?? 'https://zenodo.org';
@@ -1501,7 +1515,9 @@ class ZenodoTraitBankAPI
                 'unique_views'        => $h['stats']['unique_views'] ?? '',
                 'downloads'           => $h['stats']['downloads'] ?? '',
                 'unique_downloads'    => $h['stats']['unique_downloads'] ?? '',
-                'description'         => html_entity_decode(strip_tags($m['description'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                'description'         => html_entity_decode(strip_tags($m['description'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'keywords'            => implode('; ', (array) ($m['keywords'] ?? array())),
+                'group'               => self::traitbank_group($h['conceptrecid'] ?? '', $m['keywords'] ?? array())); // (Dec 14, 2026)
         }
 
         // Step 3: write to a .tmp file, then replace the real CSV
@@ -1527,7 +1543,9 @@ class ZenodoTraitBankAPI
         fclose($fh);
         rename($file . ".tmp", $file);
         chmod($file, 0644);
-        echo "Saved " . count($rows) . " datasets to [TraitBank_datasets.csv]\n";
+        $by = array_count_values(array_column($rows, 'group'));
+        echo "Saved " . count($rows) . " datasets to [TraitBank_datasets.csv]: Data Managers' " . ($by['data_managers'] ?? 0) . ", special (Sources, Terms, Hierarchy) "
+           . ($by['special'] ?? 0) . ", from DwCA (keyword \"" . self::DWCA_KEYWORD . "\") " . ($by['from_dwca'] ?? 0) . "\n";
         return $file;
     }
     function refresh_all_TraitBank_datasets()
@@ -1542,6 +1560,8 @@ class ZenodoTraitBankAPI
             'only'                  => refresh only these, e.g. "Terms", "References", "23066982", or several: "Terms,References"
                                        (names: Terms, References, DH; or any concept_id of the community). The include_ options are then ignored.
         DH (22776209) is never included, unless named in 'only'.
+        (Dec 14, 2026) The records with the keyword "TraitBank from DwCA" (group 'from_dwca', see traitbank_group()) are never included: we make
+        their files from the legacy DwCAs and upload them; they are not Data Managers' datasets to download and process.
         Returns array('up to date' => [...], 'refreshed' => [...], 'failed' => [...], 'outdated' => [...] (dry run only)), or false. */
         $main = array('Terms' => 22776577, 'References' => 22776838, 'DH' => 22776209);
         $skip = array($main['DH']);
@@ -1561,15 +1581,21 @@ class ZenodoTraitBankAPI
 
         // 1. dataset list, always fresh from Zenodo
         if (!($csv = $this->generate_Zenodo_TraitBank_datasets_inCSV())) { echo "ERROR: Cannot get the TraitBank datasets list from Zenodo\n"; return false; }
+        $from_dwca = 0;
         $datasets = array(); // concept_id => array(record_id, title)
         $fh = fopen($csv, "r");
         $fields = fgetcsv($fh, 0, ',', '"', '');
         while (($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
             $rec = array_combine($fields, array_pad($row, count($fields), ''));
+            if (($rec['group'] ?? '') === 'from_dwca') { // (Dec 14, 2026)
+                if (in_array((int) $rec['concept_id'], $only)) { echo "ERROR: [{$rec['concept_id']} {$rec['title']}] is a \"" . self::DWCA_KEYWORD . "\" record: made by process_legacy_dwca.php, not downloaded here.\n"; fclose($fh); return false; }
+                $from_dwca++; continue;
+            }
             if ($only ? !in_array((int) $rec['concept_id'], $only) : in_array((int) $rec['concept_id'], $skip)) continue;
             $datasets[$rec['concept_id']] = array('record_id' => (string) $rec['record_id'], 'title' => $rec['title']);
         }
         fclose($fh);
+        if ($from_dwca) echo "Left out: $from_dwca \"" . self::DWCA_KEYWORD . "\" record(s) (made from legacy DwCAs by process_legacy_dwca.php; not Data Managers' datasets)\n";
         if ($missing = array_diff($only, array_map('intval', array_keys($datasets)))) {
             echo "ERROR: Not in the TraitBank community on Zenodo: [" . implode("], [", $missing) . "]. Nothing was downloaded.\n";
             return false;
@@ -1611,7 +1637,8 @@ class ZenodoTraitBankAPI
     function check_processed_TraitBank_datasets()
     {   /* Report only, changes nothing: was each processed copy (TB_files/<concept_id>_<abbr>_TraitBank/input_files/, made by the dataset's
            Jenkins job in "03 Generate TB Files" -> generate_TB_files.php) built from the latest raw files from Zenodo?
-           For all datasets of the Zenodo 'traitbank' community, except Terms, References and DH (they aren't processed).
+           For the Data Managers' datasets of the Zenodo 'traitbank' community: not Terms, References and DH (they aren't processed),
+           and (Dec 14, 2026) not the "TraitBank from DwCA" records (group 'from_dwca': processed from the legacy DwCAs, see traitbank_group()).
            Status per dataset:
              'up to date'        the processed copy was built from the raw version that is Zenodo's latest
              're-process'        our raw copy is Zenodo's latest, but the processed copy was built from an older raw version
@@ -1620,7 +1647,7 @@ class ZenodoTraitBankAPI
            "Built from": TB_files/<concept_id>.processed_record_id (written by generate_TB_files.php at the end of a run), else by file dates:
            the newest processed file vs the newest raw file (raw files keep their download time).
            Returns array(status => [labels], 'details' => array(label => array(...))), or false. */
-        $main = array(22776577, 22776838, 22776209); // Terms, References, DH
+        $main = array_keys(self::SPECIAL_DATASETS); // Terms, References (Sources), DH
         if (!($csv = $this->generate_Zenodo_TraitBank_datasets_inCSV())) { echo "ERROR: Cannot get the TraitBank datasets list from Zenodo\n"; return false; }
         $datasets = array();
         $fh = fopen($csv, "r");
@@ -1628,6 +1655,7 @@ class ZenodoTraitBankAPI
         while (($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
             $rec = array_combine($fields, array_pad($row, count($fields), ''));
             if (in_array((int) $rec['concept_id'], $main)) continue;
+            if (($rec['group'] ?? '') === 'from_dwca') continue; // (Dec 14, 2026)
             $datasets[$rec['concept_id']] = array('record_id' => (string) $rec['record_id'], 'title' => $rec['title']);
         }
         fclose($fh);

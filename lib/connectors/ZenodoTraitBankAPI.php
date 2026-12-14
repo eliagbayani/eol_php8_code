@@ -995,8 +995,9 @@ class ZenodoTraitBankAPI
         return $ret;
     }
     function zenodo_record_metadata($concept_or_record_id)
-    {   /* (Dec 14, 2026) creators, license, DOI and title of a Zenodo record's latest version (public API), e.g. the source DwCA's record,
-           for a new record's metadata. Returns array('creators' => [...], 'license' => 'cc-by-4.0', 'doi', 'conceptdoi', 'title', 'id'), or false. */
+    {   /* (Dec 14, 2026) creators, contributors (with their affiliations and ORCIDs), description, license, DOI and title of a Zenodo record's
+           latest version (public API), e.g. the source DwCA's record, for a new record's metadata.
+           Returns array('creators' => [...], 'contributors' => [...], 'description', 'license' => 'cc-by-4.0', 'doi', 'conceptdoi', 'title', 'id'), or false. */
         $domain = $this->api['domain'] ?? 'https://zenodo.org';
         $options = array('resource_id' => 'zenodo', 'expire_seconds' => 0, 'timeout' => 180,
                          'download_attempts' => 3, 'download_wait_time' => 20000000, // 3 tries, 20 seconds apart: Zenodo sometimes answers 503 for a while
@@ -1005,16 +1006,22 @@ class ZenodoTraitBankAPI
         $rec = $body ? json_decode($body, true) : null;
         if (!is_array($rec) || empty($rec['metadata'])) return false;
         $m = $rec['metadata'];
-        $creators = array();
-        foreach ((array) ($m['creators'] ?? array()) as $c) {
-            if (trim((string) ($c['name'] ?? '')) === '') continue;
-            $x = array('name' => (string) $c['name']);
-            if (trim((string) ($c['affiliation'] ?? '')) !== '') $x['affiliation'] = (string) $c['affiliation'];
-            if (trim((string) ($c['orcid'] ?? '')) !== '')       $x['orcid'] = (string) $c['orcid'];
-            $creators[] = $x;
-        }
+        $people = function ($list, $with_type) { // name + affiliation + orcid (+ type for contributors, e.g. ContactPerson), blanks left out
+            $out = array();
+            foreach ((array) $list as $c) {
+                if (trim((string) ($c['name'] ?? '')) === '') continue;
+                $x = array('name' => (string) $c['name']);
+                foreach (array('affiliation', 'orcid', 'gnd') as $k) if (trim((string) ($c[$k] ?? '')) !== '') $x[$k] = (string) $c[$k];
+                if ($with_type) $x['type'] = trim((string) ($c['type'] ?? '')) ?: 'Other'; // Zenodo requires a type for each contributor
+                $out[] = $x;
+            }
+            return $out;
+        };
+        $creators     = $people($m['creators'] ?? array(), false);
+        $contributors = $people($m['contributors'] ?? array(), true);
         $license = is_array($m['license'] ?? null) ? (string) ($m['license']['id'] ?? '') : (string) ($m['license'] ?? '');
-        return array('id' => $rec['id'] ?? null, 'title' => (string) ($m['title'] ?? ''), 'creators' => $creators, 'license' => $license,
+        return array('id' => $rec['id'] ?? null, 'title' => (string) ($m['title'] ?? ''), 'creators' => $creators, 'contributors' => $contributors,
+                     'description' => (string) ($m['description'] ?? ''), 'license' => $license,
                      'doi' => (string) ($rec['doi'] ?? ''), 'conceptdoi' => (string) ($rec['conceptdoi'] ?? ''));
     }
     function zenodo_draft_status($draft_id, $uploads, $options = array())
@@ -1030,12 +1037,83 @@ class ZenodoTraitBankAPI
         return array('submitted' => !empty($d['submitted']), 'concept_id' => (string) ($d['conceptrecid'] ?? ''), 'record_id' => $d['record_id'] ?? $d['id'],
                      'url' => $d['links']['html'] ?? "$domain/deposit/$draft_id", 'same' => $have === $want, 'md5s' => $want);
     }
-    function publish_zenodo_draft($draft_id, $concept_id, $md5s, $options = array())
-    {   // (Dec 14, 2026) publishes a draft (CANNOT be undone), then check 3. Returns array('published', 'record_id', 'doi', 'verified'), or false.
+    function attach_zenodo_draft_community($draft_id, $community, $options = array())
+    {   /* (Dec 14, 2026) puts a NEW record's draft into the community $community (its slug, e.g. 'traitbank'), as Zenodo's "Select a community"
+           on the draft page does. The deposit API's metadata.communities doesn't do it for a new draft (Zenodo still asks to pick one), so it is
+           done with Zenodo's (InvenioRDM) review API: a "community-submission" request, status "created", i.e. not sent and nothing published.
+           Then the draft is published by submit_zenodo_draft_review(), not by the deposit API's publish. Returns true, or false (says why). */
         $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
         $domain = $this->api['domain'] ?? 'https://zenodo.org';
-        [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$draft_id/actions/publish", $token);
-        if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; $this->last_upload_status = 'error'; return false; }
+        [$code, $c] = $this->zenodo_api_request('GET', "$domain/api/communities/" . rawurlencode($community), $token);
+        if ($code != 200 || empty($c['id'])) { echo "ERROR: Cannot find the Zenodo community [$community] (HTTP $code): " . $this->zenodo_error_message($c) . "\n"; return false; }
+        $review = $this->zenodo_draft_review($draft_id, $options);
+        if ($review && ($review['receiver']['community'] ?? '') === $c['id']) { echo "The draft is already in the community [$community] (request {$review['status']}).\n"; return true; }
+        [$code, $res] = $this->zenodo_api_request('PUT', "$domain/api/records/$draft_id/draft/review", $token,
+                                                  array('receiver' => array('community' => $c['id']), 'type' => 'community-submission'));
+        if ($code != 200) { echo "ERROR: Cannot put the draft in the community [$community] (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; return false; }
+        echo "The draft is in the community [$community] (not submitted yet).\n";
+        return true;
+    }
+    function zenodo_draft_review($draft_id, $options = array())
+    {   // (Dec 14, 2026) the community request of a draft: array('id', 'status' => created|submitted|accepted|declined|..., 'receiver' => ...), or false if none
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        // only in Zenodo's own format: with "Accept: application/json" Zenodo answers HTTP 500 here
+        [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/records/$draft_id/draft/review", $token, null, null, "application/vnd.inveniordm.v1+json");
+        return ($code == 200 && !empty($res['id'])) ? $res : false;
+    }
+    function submit_zenodo_draft_review($draft_id, $message, $options = array())
+    {   /* (Dec 14, 2026) "publishes" a new record's draft that is in a community (attach_zenodo_draft_community()): submits it to the community.
+           If our account may publish there without review (the community's review policy), Zenodo accepts it at once and the record is
+           published; otherwise it waits for a curator to accept it (the record is published then). Returns the request status
+           ('accepted' = published, 'submitted' = waiting for a curator), or false. */
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/records/$draft_id/draft/actions/submit-review", $token,
+                                                  array('payload' => array('content' => $message, 'format' => 'html')));
+        if ($code != 200 && $code != 202) { echo "ERROR: Cannot submit the draft to the community (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; return false; }
+        $status = (string) ($res['status'] ?? '');
+        if ($status === 'accepted') echo "Submitted to the community and accepted at once: the record is published.\n";
+        else echo "Submitted to the community; waiting for a community curator to accept it (status: $status). It is published when accepted.\n";
+        return $status;
+    }
+    function zenodo_deposition($draft_id, $options = array())
+    {   // (Dec 14, 2026) a deposition (draft or published) from the deposit API, or false
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        [$code, $d] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions/$draft_id", $token);
+        return ($code == 200 && !empty($d['id'])) ? $d : false;
+    }
+    function update_zenodo_draft_metadata($draft_id, $metadata, $options = array())
+    {   // (Dec 14, 2026) replaces the metadata of an unpublished draft (e.g. a new record's draft from an earlier run). Returns true, or false.
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        [$code, $res] = $this->zenodo_api_request('PUT', "$domain/api/deposit/depositions/$draft_id", $token, array('metadata' => $metadata));
+        if ($code != 200) { echo "ERROR: Cannot update the draft's metadata (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; return false; }
+        return true;
+    }
+    function publish_zenodo_draft($draft_id, $concept_id, $md5s, $options = array())
+    {   /* (Dec 14, 2026) publishes a draft (CANNOT be undone), then check 3. Returns array('published', 'record_id', 'doi', 'verified'), or false.
+           'community' => slug: the draft is submitted to that community (submit_zenodo_draft_review()) instead; if a curator still has to accept it,
+           returns array('published' => false, 'submitted' => true) and last_upload_status 'submitted'. */
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        if (!empty($options['community'])) {
+            $review = $this->zenodo_draft_review($draft_id, $options);
+            if ($review && ($review['status'] ?? '') === 'submitted') {
+                echo "Already submitted to the community, still waiting for a curator to accept it.\n";
+                $this->last_upload_status = 'submitted'; return array('published' => false, 'submitted' => true);
+            }
+            if (!$this->attach_zenodo_draft_community($draft_id, $options['community'], $options)) { $this->last_upload_status = 'error'; return false; }
+            $status = $this->submit_zenodo_draft_review($draft_id, (string) ($options['message'] ?? ''), $options);
+            if ($status === false) { $this->last_upload_status = 'error'; return false; }
+            if ($status !== 'accepted') { $this->last_upload_status = 'submitted'; return array('published' => false, 'submitted' => true); }
+            $res = $this->zenodo_deposition($draft_id, $options) ?: array();
+        }
+        else {
+            [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$draft_id/actions/publish", $token);
+            if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; $this->last_upload_status = 'error'; return false; }
+        }
         $ret = array('published' => true, 'record_id' => $res['record_id'] ?? $res['id'] ?? $draft_id, 'doi' => $res['doi'] ?? null, 'concept_id' => $concept_id);
         echo "Published: record {$ret['record_id']}" . ($ret['doi'] ? ", DOI {$ret['doi']}" : '') . ", concept ID $concept_id\n";
         $ret['verified'] = $this->verify_published_zenodo_files($concept_id, $md5s, $ret['record_id']);
@@ -1081,11 +1159,19 @@ class ZenodoTraitBankAPI
             echo "Uploaded [$name] (" . number_format(filesize($path)) . " bytes, md5 verified)\n";
         }
         echo "Check 2 passed: every file on the draft has our MD5.\n";
+        // (Dec 14, 2026) 'community' => slug: the draft is put in that community (Zenodo ignores metadata.communities for a new draft)
+        if (!empty($options['community']) && !$this->attach_zenodo_draft_community($draft_id, $options['community'], $options))
+            echo "WARNING: pick the community by hand on the draft page: $html\n";
         $ret = array('concept_id' => $concept, 'draft_id' => $draft_id, 'draft_url' => $html, 'published' => false, 'record_id' => null, 'doi' => null);
         if (!$publish) {
             echo "Draft ready for review, NOT published: $html\n";
             $this->last_upload_status = 'draft';
             return $ret;
+        }
+        if (!empty($options['community'])) { // submitted to the community: published now, or when a curator accepts it
+            $p = $this->publish_zenodo_draft($draft_id, $concept, $md5s, $options);
+            if (!$p) { echo "The draft was kept: $html\n"; return false; }
+            return array_merge($ret, $p);
         }
         [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$draft_id/actions/publish", $token);
         if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\nThe draft was kept: $html\n"; return false; }

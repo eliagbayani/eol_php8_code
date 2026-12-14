@@ -98,6 +98,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $work = "$base/zenodo_upload";
         if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
         $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => 'process_legacy_dwca');
+        $new_opts = array('community' => self::ZENODO_COMMUNITY, // a new record's draft is put in the traitbank community, and submitted to it to publish
+                          'message' => "<p>" . htmlspecialchars("Taxon.tsv and Traits.tsv converted from the $name DwCA") . " (keyword: " . self::ZENODO_KEYWORD . ").</p>");
 
         if($name !== '' && $draft_id !== '' && !$dry_run) { // an earlier run left the new record as a draft
             if(!($st = $this->zenodo_draft_status($draft_id, $uploads))) {
@@ -108,9 +110,17 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 exit("\n[$folder]'s record was published on Zenodo (concept ID {$st['concept_id']}), saved in [$concept_file]. For a new version, use \"concept_id\": \"{$st['concept_id']}\" instead of \"name\".\n");
             }
             elseif(!$st['same']) exit("\nERROR: [$folder] has an unpublished draft from an earlier run, with other files than now: {$st['url']}\nDelete it on Zenodo (and the file [$draft_file]), then run again.\n");
-            elseif(!$publish) { echo "\nThe draft of an earlier run already has these exact files, not published: {$st['url']}\nRun again with \"publish\": 1 to publish it.\n"; self::remove_work_folder($work); return array('draft_id' => $draft_id); }
+            // its metadata is made again from the current settings and source record (e.g. fields added since it was made)
+            elseif(($rv = $this->zenodo_draft_review($draft_id)) && ($rv['status'] ?? '') === 'submitted') {
+                echo "\nThe draft was submitted to the community and waits for a curator to accept it; nothing changed: {$st['url']}\n"; self::remove_work_folder($work); return array('submitted' => true);
+            }
+            elseif(!$this->update_zenodo_draft_metadata($draft_id, $metadata)) exit("\nThe draft was not changed: {$st['url']}\n");
+            elseif(!$this->attach_zenodo_draft_community($draft_id, self::ZENODO_COMMUNITY)) exit("\nPick the community by hand on the draft page: {$st['url']}\n");
+            elseif(!$publish) { echo "\nThe draft of an earlier run already has these exact files; its metadata was updated. Not published: {$st['url']}\nRun again with \"publish\": 1 to publish it.\n"; self::remove_work_folder($work); return array('draft_id' => $draft_id); }
             else {
-                $ret = $this->publish_zenodo_draft($draft_id, $st['concept_id'], $st['md5s']);
+                echo "The draft's metadata was updated.\n";
+                $ret = $this->publish_zenodo_draft($draft_id, $st['concept_id'], $st['md5s'], $new_opts);
+                if($ret && empty($ret['published'])) { echo "\nThe draft stays in [$draft_file] until it is accepted; a later run notices it is published.\n"; return $ret; }
                 if($ret) { file_put_contents($concept_file, $st['concept_id'] . "\n"); @unlink($draft_file); self::say_next_command($st['concept_id'], $folder, $concept_file); }
                 if($ret && $this->last_upload_status != 'error') self::remove_work_folder($work);
                 return $ret;
@@ -119,17 +129,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($name !== '') { // a new record
             if($dry_run) {
                 if($draft_id !== '') echo "\nNOTE: [$folder] already has a draft from an earlier run (ID $draft_id, see [$draft_file]): a run without \"dry_run\" "
-                                        . ($publish ? "publishes that draft" : "reuses it") . " if its files are these same files, and makes no new record. Its metadata stays as it was made.\n";
+                                        . ($publish ? "publishes that draft" : "reuses it") . " if its files are these same files, and makes no new record. Its metadata is replaced with the one below.\n";
                 echo "\nDRY RUN, nothing was changed on Zenodo. " . ($draft_id !== '' ? "Without a draft, a" : "A") . " run without \"dry_run\" would make a new record (draft" . ($publish ? ", then PUBLISH it" : ", not published") . ") with:\n";
                 foreach($uploads as $n => $p) echo "  - $n (" . number_format(filesize($p)) . " bytes)\n";
                 echo "  - metadata: " . json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\n";
                 self::remove_work_folder($work);
                 return array('dry_run' => true);
             }
-            $ret = $this->create_new_zenodo_record($uploads, $metadata, $opts);
+            $ret = $this->create_new_zenodo_record($uploads, $metadata, $opts + $new_opts);
             if($ret && !$ret['published']) { // a draft: the next run with "name" and "publish": 1 publishes it
                 file_put_contents($draft_file, $ret['draft_id'] . "\n");
-                echo "\nDraft ID saved in [$draft_file]. To publish it after review, run the same command with \"publish\": 1 (or publish it on Zenodo).\n";
+                echo "\nDraft ID saved in [$draft_file]. " . (!empty($ret['submitted']) ? "It was submitted to the community; a later run notices once a curator has accepted it (published).\n"
+                                                                                          : "To publish it after review, run the same command with \"publish\": 1 (or publish it on Zenodo).\n");
             }
             elseif($ret && $ret['concept_id'] !== '') { file_put_contents($concept_file, $ret['concept_id'] . "\n"); self::say_next_command($ret['concept_id'], $folder, $concept_file); }
         }
@@ -174,6 +185,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             echo "Source DwCA on Zenodo: \"{$src['title']}\" (concept ID $source, " . ($src['conceptdoi'] ?: $src['doi']) . ")\n";
         }
         $creators = array();
+        $contributors = $src ? $src['contributors'] : array(); // with their affiliations and ORCIDs
         if(trim((string) @$row['creators']) !== '') foreach(explode(';', $row['creators']) as $c) { if(trim($c) !== '') $creators[] = array('name' => trim($c)); }
         elseif($src) $creators = $src['creators'];
         $license = trim((string) @$row['license']) ?: ($src ? $src['license'] : '');
@@ -184,9 +196,13 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $desc = "<p>Taxon.tsv and Traits.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
         $doi = $src ? ($src['conceptdoi'] ?: $src['doi']) : '';
         if($doi !== '') $desc .= "\n<p>Source DwCA: <a href=\"https://doi.org/$doi\">https://doi.org/$doi</a></p>";
+        // the source record's own description, after ours, without its "auto uploaded by" lines (those are about the source's uploads)
+        $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
+        if($src_desc !== '') $desc .= "\n<p><strong>About the source DwCA:</strong></p>\n" . $src_desc;
         $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => self::add_auto_upload_line($desc, 'process_legacy_dwca'),
                           'creators' => $creators, 'keywords' => array(self::ZENODO_KEYWORD), 'license' => $license, 'access_right' => 'open',
                           'communities' => array(array('identifier' => self::ZENODO_COMMUNITY)));
+        if($contributors) $metadata['contributors'] = $contributors;
         if($doi !== '') $metadata['related_identifiers'] = array(array('identifier' => $doi, 'relation' => 'isDerivedFrom', 'scheme' => 'doi', 'resource_type' => 'dataset'));
         return $metadata;
     }

@@ -35,6 +35,10 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
       the [name] DwCA." + a link to the source DwCA's record. Creators and license are copied from the source DwCA's Zenodo record:
       "source_concept_id", or the [name] row of update_resources/connectors/files/legacy_dwca_zenodo.tsv (in git; columns name, source_concept_id,
       creators ("Last, First; ..."), license (e.g. cc-by-4.0)); creators/license in that row win when given.
+      The source record's description (after ours) and its contributors (with affiliations, ORCIDs) are copied too.
+    - The new draft is put in the traitbank community (as "Select a community" on the draft page). So "publish": 1 SUBMITS it to the community:
+      it is published at once if our account may publish there without review (the community's review policy), otherwise when a curator
+      accepts it. A rerun on an existing draft updates its metadata and community.
     - A draft's ID is saved in TB_files_from_DwCA/[folder]/zenodo.draft_id; once published, the concept ID in zenodo.concept_id, and "name" is refused
       after that (use "concept_id"), so no second record is made.
     - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz);

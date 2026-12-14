@@ -769,6 +769,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
     private function refresh_unmappable_identifiers_usingDatasets($tsv = null)
     {   // remove from unmappable_identifiers.tsv the identifiers that no TraitBank dataset cites any more
         // datasets: the Zenodo 'traitbank' community, except $this->main_datasets (Terms, References, DH)
+        //           and the "TraitBank from DwCA" records (see get_cited_ids_from_datasets())
         // cited IDs: the referenceID and source columns of each dataset's local traits file (get_generic_file_path(), no download),
         //             and of its taxon file, if it has one with these columns (e.g. Kubitzki: source in taxon.tsv)
         // stops and removes nothing if a local copy is missing or older than Zenodo's latest version
@@ -923,6 +924,9 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
     private function get_cited_ids_from_datasets()
     {   /* All IDs cited in the TraitBank datasets: array(identifier => array(concept_id => '')), or false (and nothing should be changed).
         datasets: the Zenodo 'traitbank' community, except $this->main_datasets (Terms, References, DH)
+                  and (Dec 14, 2026) the records with the keyword "TraitBank from DwCA" (group 'from_dwca', see ZenodoTraitBankAPI::traitbank_group()):
+                  made by process_legacy_dwca.php from the legacy DwCAs, never downloaded; their new references are reported by the
+                  legacy convert itself (new_to_be_added_to_master)
         cited IDs: the referenceID, source and (Nov 27, 2026) contributor columns of each dataset's local traits file (get_generic_file_path(), no download),
                    and of its taxon file, if it has one with these columns (e.g. Kubitzki: source in taxon.tsv)
         returns false if a local copy is missing or older than Zenodo's latest version (prints the re-download commands),
@@ -935,6 +939,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         while(($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
             $rec = array_combine($fields, array_pad($row, count($fields), ''));
             if(in_array($rec['concept_id'], $this->main_datasets)) continue; // Terms, References, DH
+            if(($rec['group'] ?? '') === 'from_dwca') continue; // (Dec 14, 2026) "TraitBank from DwCA" records: we make them, not downloaded here
             $datasets[$rec['concept_id']] = array('record_id' => $rec['record_id'], 'title' => $rec['title']);
         }
         fclose($fh);

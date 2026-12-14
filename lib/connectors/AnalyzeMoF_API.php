@@ -56,6 +56,12 @@ Rules:
      Occurrence basisOfRecord and behavior are left as-is (no archive had values in them as of 2026-11-18).
   8. A MoF row whose occurrenceID is not in the occurrence table is dropped, with its child rows (rule 5).
      Not applied if the archive has no occurrence table.
+  9. (Dec 14, 2026) referenceID: an ID that has no citation, i.e. no row in the DwCA's reference table and not in the master sources.tsv,
+     is removed from the row's referenceID; the row is kept, with its other referenceIDs. E.g. FishBase: 11 such IDs in 13 MoF rows
+     ("FishBase_11c4628c...;04c84b46..." -> "FishBase_11c4628c..."). This is a data problem in the source DwCA (it uses an ID it has no
+     citation for), and the reports say so: each removal is a line in the warning-rows report, "removed referenceID [ID]: a data problem in
+     the source DwCA, which uses this ID but has no citation for it (...)". MoF, association and occurrence rows. Not applied if the archive has no
+     reference table (every ID would look dead). The source column is not touched.
 
 References (Nov 20, 2026): each reference's identifier is replaced by its DOI as a link (DOI_URL, e.g. https://doi.org/10.1093/jn/44.1.43),
 found by Full Reference Search (FullReferenceSearchAPI::find_DOI(), the same code and the same CrossRef/DataCite cache as the tool).
@@ -115,6 +121,8 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   Blanked [extension].[field] (URI not in the terms list) - each blanked URI with its number of records (rule 7)
   Kept [extension].[field] (in the terms list, but not as a value term) - (Dec 14, 2026) each such URI, its type(s) and number of records (rule 7)
   MoF rows pointing to a missing occurrence (deleted) - rows and distinct occurrenceIDs (rule 8)
+  Removed referenceID: data problem in the source DwCA (the ID is used, but the source has no citation for it)
+                                                      - (Dec 14, 2026) each ID removed by rule 9, with its number of rows
   References: identifier replaced by DOI_URL          - counts by Full Reference Search status, merged rows
   Rows deleted (MoF and associations), by reason      - (Nov 30, 2026) each reason with its number of rows, and the total
   (Nov 30, 2026) The Undefined/EOL value term sections give each term with the number of rows it deleted, e.g. "...Ash_content  (rows: 121)".
@@ -270,6 +278,9 @@ class AnalyzeMoF_API
         $tbl = "http://rs.tdwg.org/dwc/terms/occurrence";           if($meta = @$tables[$tbl][0]) self::process_table($meta, 'collect_mof_refs', 'occurrence'); // (Nov 29, 2026) the kept occurrences
         unset($this->kept_oID);
         $tbl = "http://eol.org/schema/reference/reference";         if($meta = @$tables[$tbl][0]) self::lookup_reference_DOIs($meta);
+        // (Dec 14, 2026) rule 9: the identifiers of the reference table (all its rows, before trimming); null = no reference table, rule not applied
+        $this->ref_table_ids = null; $this->dead_refs = array();
+        $tbl = "http://eol.org/schema/reference/reference";         if($meta = @$tables[$tbl][0]) { $this->ref_table_ids = array(); self::process_table($meta, 'collect_ref_ids', 'reference'); }
         else Functions::prepend_report_header($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_references_DOI_" . date("Y-m-d") . ".tsv",
                  array("Dataset: {$this->resource_id}", "Result: no reference table in this DwCA, nothing looked up"), self::REFERENCES_DOI_COLUMNS); // (Dec 10, 2026) a report every run
 
@@ -324,6 +335,12 @@ class AnalyzeMoF_API
             $n = array_sum($uris);
             echo "\nBlanked [$class_field]: [$n] values, [".count($uris)."] distinct URIs";
             foreach($uris as $uri => $rows) $this->debug["Blanked $class_field (URI not in the terms list)"]["$uri  (records: $rows)"] = '';
+        }
+        if($this->dead_refs) { // (Dec 14, 2026) rule 9
+            arsort($this->dead_refs);
+            echo "\nRemoved referenceIDs, a data problem in the source DwCA (used, but no citation in its reference table nor in the master): [" . count($this->dead_refs) . "] IDs, [" . array_sum($this->dead_refs) . "] rows";
+            $sec = 'Removed referenceID: data problem in the source DwCA (the ID is used, but the source has no citation for it)';
+            foreach($this->dead_refs as $id => $rows) $this->debug[$sec]["$id  (rows: " . number_format($rows) . "; not in the source's reference table, nor in the master sources.tsv)"] = '';
         }
         foreach($this->kept_other_type as $class_field => $uris) { // (Dec 14, 2026)
             echo "\nKept [$class_field], in the terms list but not as a value term: [".array_sum($uris)."] values, [".count($uris)."] distinct URIs";
@@ -446,6 +463,29 @@ class AnalyzeMoF_API
         if(!$best) { $this->ref_best[$url] = array('key' => $key, 'id' => $id, 'info' => $info, 'dropped' => array()); return; }
         if($key > $best['key']) { $this->ref_best[$url] = array('key' => $key, 'id' => $id, 'info' => $info, 'dropped' => array_merge($best['dropped'], array($best['info']))); return; }
         $this->ref_best[$url]['dropped'][] = $info;
+    }
+    private function remove_dead_reference_ids($class, $rec)
+    {   /* (Dec 14, 2026) rule 9: $rec's referenceID without the IDs that have no citation: not in the DwCA's reference table (ref_table_ids, all its
+           rows) and not in the master sources.tsv (master_ids). Each removed ID: a line in the warning-rows report, counted for the debug report.
+           The other IDs keep their order and separator. No reference table: unchanged (rule not applied). */
+        $value = (string) @$rec['referenceID'];
+        if($this->ref_table_ids === null || trim($value) === '') return $value;
+        $keep = array(); $dead = array();
+        foreach(self::split_reference_ids($value) as $id) {
+            if(isset($this->ref_table_ids[$id]) || isset($this->master_ids[$id])) $keep[] = $id; else $dead[] = $id;
+        }
+        if(!$dead) return $value;
+        foreach($dead as $id) {
+            @$this->dead_refs[$id]++;
+            @$this->warning_counts["removed $class.referenceID: no citation in the source DwCA (a data problem in the source)"]++;
+            $why = "removed referenceID $id: a data problem in the source DwCA, which uses this ID but has no citation for it (not in its reference table, nor in the master sources.tsv)";
+            if($class == 'association') $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why);
+            elseif($class == 'occurrence') $row = array('occurrence', '', @$rec['occurrenceID'], '', '', '', $why);
+            else $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
+            self::write_warning_row($row);
+        }
+        $v = self::protect_sici_dois($value);
+        return implode(str_contains($v, ';') ? ';' : (str_contains($v, '|') ? '|' : ';'), $keep);
     }
     private function map_reference_ids($value)
     {   // referenceID(s), e.g. "a1;b2" or "density|TRY|mass" (Nov 26, 2026: TreeCarbonEstimates joins them with "|"): each old identifier replaced by
@@ -752,6 +792,7 @@ class AnalyzeMoF_API
                 foreach(self::split_reference_ids((string) @$rec['referenceID']) as $id) $this->mof_refs[$id] = ''; continue; } // the references the MoF, associations and occurrences use
             if($what == 'collect_ref_text') { if((string) @$rec['identifier'] !== '' && isset($this->mof_refs[(string) $rec['identifier']]) && !isset($this->master_ids[(string) $rec['identifier']]) && FullReferenceSearchAPI::is_person_id((string) $rec['identifier']) === '') $this->ref_texts[] = (string) @$rec['full_reference']; continue; } // for the estimate: only those searched (a person's ID isn't, Nov 27, 2026)
             if($what == 'collect_ref') { self::lookup_reference_DOI($rec); continue; } // 0: references' DOIs
+            if($what == 'collect_ref_ids') { if(($id = trim((string) @$rec['identifier'])) !== '') $this->ref_table_ids[$id] = ''; continue; } // (Dec 14, 2026) rule 9
             //=========================================================================================================
             if($what == 'collect_occ') { // 0: occurrenceIDs present in the occurrence table (rule 8)
                 if($oID = @$rec['occurrenceID']) $this->occ_exists[$oID] = '';
@@ -801,6 +842,7 @@ class AnalyzeMoF_API
                     $rec['identifier'] = $new;
                     if($new !== $old && !isset($this->ref_map[$old])) $this->ref_prefixed++;
                 }
+                if($class != "reference" && isset($rec['referenceID'])) $rec['referenceID'] = self::remove_dead_reference_ids($class, $rec); // (Dec 14, 2026) rule 9
                 if(isset($rec['referenceID'])) $rec['referenceID'] = self::map_reference_ids($rec['referenceID']); // MoF, Association, Occurrence (Taxon's is removed, Nov 29, 2026)
                 if($class != "reference" && isset($rec['source'])) $rec['source'] = self::map_source($rec['source']); // (Nov 27, 2026) a source that is a reference identifier
                 if($class != "reference") self::add_used_refs($rec, $this->ref_uses_out); // (Nov 27, 2026) for the orphan check

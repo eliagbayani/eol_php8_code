@@ -68,6 +68,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     }
     const ZENODO_KEYWORD = 'TraitBank from DwCA';  // (Dec 14, 2026) every Zenodo record made from a legacy DwCA has it
     const ZENODO_COMMUNITY = 'traitbank';           // https://zenodo.org/communities/traitbank/
+    const ZENODO_TOOL = 'TraitBank DwCA Maintenance'; // (Dec 14, 2026) in the description's last line: -(auto uploaded by TraitBank DwCA Maintenance MM-DD-YYYY)-
     function upload_dwcaTraits_2Zenodo()
     {   /* (Dec 14, 2026) uploads TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv (not Sources.tsv) to Zenodo:
              "name": a NEW record in the traitbank community, e.g. "FishBase" -> title "FishBase (TraitBank from DwCA)";
@@ -97,7 +98,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\nFiles of [$folder]:\n";
         $work = "$base/zenodo_upload";
         if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
-        $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => 'process_legacy_dwca');
+        $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => self::ZENODO_TOOL);
         $new_opts = array('community' => self::ZENODO_COMMUNITY, // a new record's draft is put in the traitbank community, and submitted to it to publish
                           'message' => "<p>" . htmlspecialchars("Taxon.tsv and Traits.tsv converted from the $name DwCA") . " (keyword: " . self::ZENODO_KEYWORD . ").</p>");
 
@@ -199,7 +200,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // the source record's own description, after ours, without its "auto uploaded by" lines (those are about the source's uploads)
         $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
         if($src_desc !== '') $desc .= "\n<p><strong>About the source DwCA:</strong></p>\n" . $src_desc;
-        $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => self::add_auto_upload_line($desc, 'process_legacy_dwca'),
+        $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => self::add_auto_upload_line($desc, self::ZENODO_TOOL),
                           'creators' => $creators, 'keywords' => array(self::ZENODO_KEYWORD), 'license' => $license, 'access_right' => 'open',
                           'communities' => array(array('identifier' => self::ZENODO_COMMUNITY)));
         if($contributors) $metadata['contributors'] = $contributors;

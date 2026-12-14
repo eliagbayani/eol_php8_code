@@ -33,7 +33,8 @@ namespace php_active_record;
    Every row gets a review_note in plain words, for the Data Managers' final check.
    Changes nothing else: it only writes a report TSV and a guide (_guide.txt) next to it.
 
-   STRICT ON PURPOSE (Nov 19, 2026): a DOI is given only when the citation itself confirms it, so that 'matched' DOIs can be trusted
+   STRICT ON PURPOSE (Nov 19, 2026): when the tool isn't sure, it gives no DOI rather than a wrong one.
+   A DOI is given only when the citation itself confirms it, so that 'matched' DOIs can be trusted
    without checking, and a DOI that differs from someone else's is more likely the right one. Rules that would give more DOIs but also
    wrong ones are left out on purpose: short-titled book chapters ("Azollaceae"), misspelled journal names, under 90% of a book's or
    chapter's title, CrossRef's 1st candidate when only the author and year agree. A citation without a year (FishBase) is 'matched' only
@@ -42,8 +43,9 @@ namespace php_active_record;
    the journal agrees, the page cited is confirmed, CrossRef lists authors for the work and no other work is on that page; else 'not found'.
    See numbers_only_doubt().
 
-   CHECKED AGAINST THE DATA MANAGERS' DOIs (Nov 19, 2026): the Google Sheet "doi match tests" (Sheet1), 3,561 citations, each with a DOI
-   found by a Data Manager (column 'matched doi'), many by hand: https://docs.google.com/spreadsheets/d/1dtNG5qNIT_Y7E2JlR8QCboC1YWn6IwabMV9TQ2fJL4w/edit?gid=0
+   CHECKED AGAINST THE DATA MANAGERS' DOIs (Nov 19, 2026): tested on 3,561 citations whose DOIs the Data Managers already knew,
+   the Google Sheet "doi match tests" (Sheet1, column 'matched doi'; many found by hand): https://docs.google.com/spreadsheets/d/1dtNG5qNIT_Y7E2JlR8QCboC1YWn6IwabMV9TQ2fJL4w/edit?gid=0
+   In short: every 'matched' DOI was correct, and 560 of 561 'possible' ones. In detail:
      - the tool gave a DOI for 3,243; 3,202 the same as the DM's, 36 another DOI of the same work (or the journal article vs. its book
        reprint), 4 that fit the citation better than the DM's, 1 wrong (a 'possible');
      - 'matched' 2,682: all usable; 'possible' 561: 560 usable; 'not found' 318 (in 139 of them the closest CrossRef candidate, shown in
@@ -1831,7 +1833,8 @@ HOW IT WAS DONE
 WHAT TO DO WITH EACH STATUS
   matched   -> Journal, volume, year and page all agree. The DOI is very likely right. Accept it, unless the
                review_note or the title shows it clearly isn't the work cited.
-               (Checked on the Data Managers' 3,561 citations with known DOIs, Nov 2026: every 'matched' DOI was right.)
+               (How reliable: on 3,561 citations whose DOIs the Data Managers already knew, Nov 2026, every 'matched'
+               DOI was correct. The tool is strict on purpose: when it isn't sure, it gives no DOI rather than a wrong one.)
   possible  -> Journal, volume and year agree, but the page can't be confirmed (CrossRef often gives only an article's
                first page). Open the DOI and check that the article covers the cited page, then accept or reject it.
                Or (author and title checks on): no volume or pages could be read, but the first author and the title

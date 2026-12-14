@@ -383,7 +383,8 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $header_names = array_map('strtolower', $headers);
         $id_names = array('taxonid', 'measurementid', 'occurrenceid', 'scientificname');
 
-        //traits only: a blank measurementValue is dropped by MetaRecodingAPI (strlen == 0, so 0 is kept), e.g. Locomotion 23072941: Hatt_4
+        //traits only: a blank measurementValue (strlen == 0, so 0 is not blank) is reported, not dropped: the row is kept in Traits.tsv, e.g. Algae 23072529: Matishov_41.
+        //  (Dec 14, 2026) Only a job that runs metadata recoding (MetaRecodingAPI) drops such a trait from its archive, e.g. Locomotion 23072941: Hatt_4 (Nov 2026, since fixed in the data).
         $value_index = ($basename == 'traits') ? array_search('measurementValue', $headers, true) : false;
 
         $lines = array(); $header_rows = array(); $blank_values = array(); $line_no = 0; $header_done = false;
@@ -415,7 +416,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         }
 
         if($blank_values) {
-            $warning = "WARNING: ".count($blank_values)." row(s) with a blank measurementValue in [".basename($file)."], not written to Traits.tsv";
+            $warning = "WARNING: ".count($blank_values)." row(s) with a blank measurementValue in [".basename($file)."]: kept as they are; the Data Managers may want to fill in or delete these values";
             echo "\n$warning. See " . $this->checkErrors_hint() . ".\n";
             $topic = "$warning -- concept_id $concept_id";
             foreach($blank_values as $no => $id) $this->debug[$topic]["line $no"]["measurementID: ".($id === '' ? '(blank)' : $id)] = '';

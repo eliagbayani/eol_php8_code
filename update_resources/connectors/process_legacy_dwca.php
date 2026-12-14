@@ -22,6 +22,24 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "conc
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
 
+(Dec 14, 2026) upload a converted legacy DwCA's Taxon.tsv and Traits.tsv (NOT Sources.tsv) to Zenodo, in the traitbank community:
+php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank"}'                //new record: a draft, for review
+php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "publish": 1}'  //publishes that draft (cannot be undone)
+php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "concept_id": "xxx", "folder": "FishBase_TraitBank"}'              //new version of the record [+ "publish": 1]
+php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
+    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 25 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB),
+      both are uploaded as .gz (gzip -n -9), with checksums.sha256 of the unzipped files; otherwise as plain .tsv.
+    - Checks: 1. before uploading, each .gz unzips to the SHA-256 in checksums.sha256; 2. on the draft, each file's MD5 on Zenodo = ours;
+      3. after publishing, the published record's MD5s = ours.
+    - New record ("name"): title "[name] (TraitBank from DwCA)", keyword "TraitBank from DwCA", description "Taxon.tsv and Traits.tsv converted from
+      the [name] DwCA." + a link to the source DwCA's record. Creators and license are copied from the source DwCA's Zenodo record:
+      "source_concept_id", or the [name] row of update_resources/connectors/files/legacy_dwca_zenodo.tsv (in git; columns name, source_concept_id,
+      creators ("Last, First; ..."), license (e.g. cc-by-4.0)); creators/license in that row win when given.
+    - A draft's ID is saved in TB_files_from_DwCA/[folder]/zenodo.draft_id; once published, the concept ID in zenodo.concept_id, and "name" is refused
+      after that (use "concept_id"), so no second record is made.
+    - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz);
+      nothing is uploaded if Zenodo already has these exact files.
+
 (Dec 3, 2026) FishBase's stray '0' where the year should be ("Trewavas, E.0 Tilapiine ..."), removed from the citations of fishbase.tar.gz (reference.tab):
 php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz"}'              //preview: counts and examples, changes nothing
 php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz", "apply": 1}'  //fixes it; backup: fishbase.tar.gz.bak_YYYYmmdd

@@ -22,6 +22,10 @@ class ZenodoTraitBankAPI
     const PROTECTED_INPUT_FILES = array('22776838' => array('sources.tsv')); // 22776838 = References (Sources)
     // Zenodo files with an old name: renamed right after a download, so our tools only see the new name.
     // e.g. References versions published before Nov 27, 2026 have references.tsv (no header row), now sources.tsv.
+    // (Dec 14, 2026) the 25 MB rule, decided per record: if any data file of a record is GZIP_THRESHOLD_MB or more, all its data files
+    // are uploaded gzipped (one .gz each, "gzip -n -9"), with checksums.sha256 of the unzipped files; below it, they stay plain.
+    // See prepare_zenodo_upload_files(). (The master sources.tsv has its own rule: always sources.tsv.gz.)
+    const GZIP_THRESHOLD_MB = 25;
     const RENAMED_ZENODO_FILES = array('22776838' => array('references.tsv' => 'sources.tsv'));
     // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
     // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
@@ -921,6 +925,178 @@ class ZenodoTraitBankAPI
         $ret['doi']       = $res['doi'] ?? null;
         echo "Published new version: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . "\n";
         $this->last_upload_status = 'published';
+        // (Dec 14, 2026) check 3: the published version's files have our MD5s
+        if (!$this->verify_published_zenodo_files($concept_id, $md5s, $ret['record_id'])) { $this->last_upload_status = 'error'; $ret['verified'] = false; }
+        else $ret['verified'] = true;
+        return $ret;
+    }
+    function verify_published_zenodo_files($concept_id, $md5s, $record_id = null)
+    {   /* (Dec 14, 2026) check 3, after publishing: Zenodo's latest published version of $concept_id (read fresh) has every file of $md5s
+           (name => md5) with that MD5. Retried for about a minute, since a just-published record can take a moment to show. Returns true, or false. */
+        for ($try = 1; $try <= 12; $try++) {
+            $info = $this->get_zenodo_info_using_conceptID($concept_id, 0);
+            if ($info && ($record_id === null || (string) $info['id'] === (string) $record_id)) {
+                $have = array(); foreach ($info['files'] as $f) $have[$f['key']] = strtolower(preg_replace('/^md5:/i', '', (string) $f['checksum']));
+                $bad = array(); foreach ($md5s as $name => $md5) if (($have[$name] ?? '') !== $md5) $bad[] = $name;
+                if (!$bad) { echo "Check 3 passed: the published record {$info['id']} has our " . count($md5s) . " file(s), MD5s match.\n"; return true; }
+                echo "ERROR: check 3 failed: on the published record {$info['id']}, [" . implode('], [', $bad) . "] missing or with another MD5.\n";
+                return false;
+            }
+            sleep(5);
+        }
+        echo "ERROR: check 3: cannot read the published version of [$concept_id]" . ($record_id ? " (record $record_id)" : '') . " yet; check it on Zenodo.\n";
+        return false;
+    }
+    function prepare_zenodo_upload_files($files, $work_dir)
+    {   /* (Dec 14, 2026) the files to upload to one Zenodo record, by the 25 MB rule (GZIP_THRESHOLD_MB), decided per record.
+           $files: name on Zenodo => local path, e.g. array('Taxon.tsv' => '.../input_files/Taxon.tsv', 'Traits.tsv' => '...').
+           - All below the threshold: returned as they are (plain .tsv).
+           - Any at or above it: every file is gzipped into $work_dir (gzip -n -9: no name or time stamp, so the same data always gives the
+             same .gz and MD5), plus checksums.sha256 with the SHA-256 of each UNZIPPED file. Streamed by the shell, so big files
+             (GloBI's 2.8 GB Traits.tsv) aren't loaded into memory. The originals are not changed.
+           Check 1 (before uploading): each .gz passes "gzip -t" and unzips to the SHA-256 in checksums.sha256.
+           Returns name on Zenodo => local path (e.g. 'Taxon.tsv.gz' => '[work_dir]/Taxon.tsv.gz', ..., 'checksums.sha256' => ...), or false. */
+        $limit = self::GZIP_THRESHOLD_MB * 1024 * 1024;
+        $gzip = false;
+        foreach ($files as $name => $path) {
+            if (!is_file($path) || filesize($path) == 0) { echo "ERROR: No file, or empty file [$path]\n"; return false; }
+            echo "  $name: " . number_format(filesize($path)) . " bytes\n";
+            if (filesize($path) >= $limit) $gzip = true;
+        }
+        if (!$gzip) { echo "Every file is below " . self::GZIP_THRESHOLD_MB . " MB: uploaded as plain files.\n"; return $files; }
+        echo "A file is " . self::GZIP_THRESHOLD_MB . " MB or more: every file is gzipped, with checksums.sha256.\n";
+        if (is_dir($work_dir)) foreach (glob("$work_dir/*") as $old) @unlink($old);
+        elseif (!mkdir($work_dir, 0775, true)) { echo "ERROR: Cannot make [$work_dir]\n"; return false; }
+        $sha = function ($cmd) { // first word of the command's output: a SHA-256, or ''
+            $out = array(); $rc = 0; exec("bash -o pipefail -c " . escapeshellarg($cmd) . " 2>/dev/null", $out, $rc);
+            return ($rc == 0 && preg_match('/^([0-9a-f]{64})\b/', (string) @$out[0], $m)) ? $m[1] : '';
+        };
+        $lines = array(); $sums = array(); $ret = array();
+        foreach ($files as $name => $path) {
+            if (!($h = $sha("sha256sum " . escapeshellarg($path)))) { echo "ERROR: Cannot get the SHA-256 of [$path]\n"; return false; }
+            $sums[$name] = $h; $lines[] = "$h  $name";
+            $gz = "$work_dir/$name.gz"; $rc = 0; $out = array();
+            exec("gzip -n -9 -c " . escapeshellarg($path) . " > " . escapeshellarg($gz), $out, $rc);
+            if ($rc != 0 || !is_file($gz) || filesize($gz) == 0) { echo "ERROR: Cannot gzip [$path]\n"; return false; }
+            echo "  $name.gz: " . number_format(filesize($gz)) . " bytes\n";
+            $ret["$name.gz"] = $gz;
+        }
+        $check_file = "$work_dir/checksums.sha256";
+        if (file_put_contents($check_file, implode("\n", $lines) . "\n") === false) { echo "ERROR: Cannot write [$check_file]\n"; return false; }
+        // check 1: each .gz is a sound gzip file and unzips to exactly the data in checksums.sha256
+        foreach ($files as $name => $path) {
+            $gz = "$work_dir/$name.gz"; $rc = 0; $out = array();
+            exec("gzip -t " . escapeshellarg($gz) . " 2>&1", $out, $rc);
+            if ($rc != 0) { echo "ERROR: check 1 failed: [$name.gz] is not a sound gzip file: " . implode(' ', $out) . "\n"; return false; }
+            if ($sha("gunzip -c " . escapeshellarg($gz) . " | sha256sum") !== $sums[$name]) { echo "ERROR: check 1 failed: [$name.gz] doesn't unzip to the data in checksums.sha256\n"; return false; }
+        }
+        echo "Check 1 passed: every .gz unzips to the SHA-256 in checksums.sha256.\n";
+        $ret['checksums.sha256'] = $check_file;
+        return $ret;
+    }
+    function zenodo_record_metadata($concept_or_record_id)
+    {   /* (Dec 14, 2026) creators, license, DOI and title of a Zenodo record's latest version (public API), e.g. the source DwCA's record,
+           for a new record's metadata. Returns array('creators' => [...], 'license' => 'cc-by-4.0', 'doi', 'conceptdoi', 'title', 'id'), or false. */
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        $options = array('resource_id' => 'zenodo', 'expire_seconds' => 0, 'timeout' => 180,
+                         'download_attempts' => 3, 'download_wait_time' => 20000000, // 3 tries, 20 seconds apart: Zenodo sometimes answers 503 for a while
+                         'user_agent' => 'EOL-Zenodo-connector/1.0', 'validation_regex' => '"conceptrecid"');
+        $body = Functions::lookup_with_cache("$domain/api/records/$concept_or_record_id/versions/latest", $options);
+        $rec = $body ? json_decode($body, true) : null;
+        if (!is_array($rec) || empty($rec['metadata'])) return false;
+        $m = $rec['metadata'];
+        $creators = array();
+        foreach ((array) ($m['creators'] ?? array()) as $c) {
+            if (trim((string) ($c['name'] ?? '')) === '') continue;
+            $x = array('name' => (string) $c['name']);
+            if (trim((string) ($c['affiliation'] ?? '')) !== '') $x['affiliation'] = (string) $c['affiliation'];
+            if (trim((string) ($c['orcid'] ?? '')) !== '')       $x['orcid'] = (string) $c['orcid'];
+            $creators[] = $x;
+        }
+        $license = is_array($m['license'] ?? null) ? (string) ($m['license']['id'] ?? '') : (string) ($m['license'] ?? '');
+        return array('id' => $rec['id'] ?? null, 'title' => (string) ($m['title'] ?? ''), 'creators' => $creators, 'license' => $license,
+                     'doi' => (string) ($rec['doi'] ?? ''), 'conceptdoi' => (string) ($rec['conceptdoi'] ?? ''));
+    }
+    function zenodo_draft_status($draft_id, $uploads, $options = array())
+    {   /* (Dec 14, 2026) a new record's draft left by an earlier run (not published). Returns array('submitted' => bool, 'concept_id', 'record_id',
+           'url', 'same' => its files are exactly $uploads (name => local path, by MD5)), or false if it is gone (deleted on Zenodo). */
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        [$code, $d] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions/$draft_id", $token);
+        if ($code != 200 || empty($d['id'])) return false;
+        $have = array(); foreach ($d['files'] ?? array() as $f) $have[$f['filename'] ?? ''] = strtolower(preg_replace('/^md5:/i', '', (string) ($f['checksum'] ?? '')));
+        $want = array(); foreach ($uploads as $name => $path) $want[$name] = md5_file($path);
+        ksort($have); ksort($want);
+        return array('submitted' => !empty($d['submitted']), 'concept_id' => (string) ($d['conceptrecid'] ?? ''), 'record_id' => $d['record_id'] ?? $d['id'],
+                     'url' => $d['links']['html'] ?? "$domain/deposit/$draft_id", 'same' => $have === $want, 'md5s' => $want);
+    }
+    function publish_zenodo_draft($draft_id, $concept_id, $md5s, $options = array())
+    {   // (Dec 14, 2026) publishes a draft (CANNOT be undone), then check 3. Returns array('published', 'record_id', 'doi', 'verified'), or false.
+        $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        $domain = $this->api['domain'] ?? 'https://zenodo.org';
+        [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$draft_id/actions/publish", $token);
+        if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; $this->last_upload_status = 'error'; return false; }
+        $ret = array('published' => true, 'record_id' => $res['record_id'] ?? $res['id'] ?? $draft_id, 'doi' => $res['doi'] ?? null, 'concept_id' => $concept_id);
+        echo "Published: record {$ret['record_id']}" . ($ret['doi'] ? ", DOI {$ret['doi']}" : '') . ", concept ID $concept_id\n";
+        $ret['verified'] = $this->verify_published_zenodo_files($concept_id, $md5s, $ret['record_id']);
+        $this->last_upload_status = $ret['verified'] ? 'published' : 'error';
+        return $ret;
+    }
+    function create_new_zenodo_record($uploads, $metadata, $options = array())
+    {   /* (Dec 14, 2026) a NEW Zenodo record (its own concept ID) with the files $uploads (name on Zenodo => local path) and the deposit
+           $metadata (title, upload_type, description, creators, keywords, license, communities, related_identifiers, ...).
+           Like upload_new_version_to_zenodo(): check 2 (each uploaded file's MD5 on Zenodo = ours); on a failure before publishing the draft
+           is deleted, so nothing half-made is left. 'publish' => false (default): stops at the draft, for review on Zenodo; true: publishes
+           (CANNOT be undone), then check 3. 'token', 'domain' as in upload_new_version_to_zenodo().
+           Returns array('concept_id', 'draft_id', 'draft_url', 'published', 'record_id', 'doi'), or false. */
+        $this->last_upload_status = 'error';
+        $publish = !empty($options['publish']);
+        $token   = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
+        if (isset($options['domain'])) $this->api['domain'] = $options['domain'];
+        $domain  = $this->api['domain'] ?? 'https://zenodo.org';
+        if (!$token) { echo "ERROR: No Zenodo token (ZENODO_TOKEN)\n"; return false; }
+        $md5s = array();
+        foreach ($uploads as $name => $path) {
+            if (!is_file($path) || filesize($path) == 0) { echo "ERROR: No file, or empty file [$path]\n"; return false; }
+            $md5s[$name] = md5_file($path);
+        }
+        [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions", $token, array('metadata' => $metadata));
+        if ($code != 201 || empty($res['id'])) { echo "ERROR: Cannot create the new record (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; return false; }
+        $draft_id = $res['id'];
+        $html     = $res['links']['html'] ?? "$domain/deposit/$draft_id";
+        $concept  = (string) ($res['conceptrecid'] ?? '');
+        echo "New record draft: $draft_id" . ($concept !== '' ? ", concept ID $concept" : '') . "\n";
+        $delete = function ($why) use ($domain, $draft_id, $token, $html) { // remove the unpublished new record after a failure
+            echo "ERROR: $why\n";
+            [$code] = $this->zenodo_api_request('DELETE', "$domain/api/deposit/depositions/$draft_id", $token);
+            echo ($code == 201 || $code == 204) ? "Draft $draft_id deleted, nothing was published.\n"
+                                                : "Could not delete draft $draft_id (HTTP $code); delete it by hand: $html\n";
+            return false;
+        };
+        if (!($bucket = $res['links']['bucket'] ?? null)) return $delete("The draft has no upload (bucket) link");
+        foreach ($uploads as $name => $path) { // check 2: each file's MD5 on Zenodo
+            [$code, $up] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($name), $token, null, $path);
+            if ($code != 200 && $code != 201) return $delete("Upload of [$name] failed (HTTP $code): " . $this->zenodo_error_message($up));
+            if (strtolower((string) ($up['checksum'] ?? '')) !== "md5:" . $md5s[$name]) return $delete("Uploaded [$name] has the wrong checksum [" . ($up['checksum'] ?? 'none') . "], expected [md5:" . $md5s[$name] . "]");
+            echo "Uploaded [$name] (" . number_format(filesize($path)) . " bytes, md5 verified)\n";
+        }
+        echo "Check 2 passed: every file on the draft has our MD5.\n";
+        $ret = array('concept_id' => $concept, 'draft_id' => $draft_id, 'draft_url' => $html, 'published' => false, 'record_id' => null, 'doi' => null);
+        if (!$publish) {
+            echo "Draft ready for review, NOT published: $html\n";
+            $this->last_upload_status = 'draft';
+            return $ret;
+        }
+        [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$draft_id/actions/publish", $token);
+        if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\nThe draft was kept: $html\n"; return false; }
+        $ret['published'] = true;
+        $ret['record_id'] = $res['record_id'] ?? $res['id'] ?? $draft_id;
+        $ret['doi']       = $res['doi'] ?? null;
+        if ($concept === '') $ret['concept_id'] = $concept = (string) ($res['conceptrecid'] ?? '');
+        echo "Published: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . ", concept ID $concept\n";
+        $this->last_upload_status = 'published';
+        $ret['verified'] = $this->verify_published_zenodo_files($concept, $md5s, $ret['record_id']);
+        if (!$ret['verified']) $this->last_upload_status = 'error';
         return $ret;
     }
     static function auto_upload_line($tool)

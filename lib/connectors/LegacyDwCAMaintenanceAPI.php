@@ -240,7 +240,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // how to open the files and the "auto uploaded by" line. The source's "auto uploaded by" lines are left out (they are about the source's uploads).
         $desc = '';
         $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
-        if($src_desc !== '') $desc .= "<p><strong>About the source DwCA:</strong></p>\n" . $src_desc . "\n";
+        if($src_desc !== '') $desc .= "<p><strong>About the source DwCA:</strong></p>\n" . $src_desc . "\n<hr>\n"; // a line between the source's text and ours
         $desc .= "<p>Taxon.tsv and Traits.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
         $doi = $src ? ($src['conceptdoi'] ?: $src['doi']) : '';
         if($doi !== '') $desc .= "\n<p>Source DwCA: <a href=\"https://doi.org/$doi\">https://doi.org/$doi</a></p>";

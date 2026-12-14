@@ -947,6 +947,40 @@ class ZenodoTraitBankAPI
         echo "ERROR: check 3: cannot read the published version of [$concept_id]" . ($record_id ? " (record $record_id)" : '') . " yet; check it on Zenodo.\n";
         return false;
     }
+    static function file_sha256($path)
+    {   // (Dec 14, 2026) SHA-256 of a file, streamed by the shell (big files aren't loaded into memory). Returns the hex string, or ''.
+        $out = array(); $rc = 0;
+        exec("sha256sum " . escapeshellarg($path) . " 2>/dev/null", $out, $rc);
+        return ($rc == 0 && preg_match('/^([0-9a-f]{64})\b/', (string) @$out[0], $m)) ? $m[1] : '';
+    }
+    function compare_with_published_checksums($latest, $files)
+    {   /* (Dec 14, 2026) are our local files the ones Zenodo's latest version has? Read from that version's checksums.sha256 (a few hundred
+           bytes: the data files aren't downloaded), compared with our files' SHA-256. Works whatever way the files were compressed.
+           $latest: from get_zenodo_info_using_conceptID(); $files: name => local path, e.g. 'Traits.tsv' => '.../input_files/Traits.tsv'.
+           Returns name => 'unchanged' | 'changed' | 'new' (not in the published list), or false if the version has no (readable) checksums.sha256. */
+        $url = null;
+        foreach ($latest['files'] ?? array() as $f) if (($f['key'] ?? '') === 'checksums.sha256') $url = $f['url'];
+        if (!$url) return false;
+        $ch = curl_init($url);
+        curl_setopt_array($ch, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_USERAGENT => 'EOL-Zenodo-connector/1.0',
+                                     CURLOPT_CONNECTTIMEOUT => 60, CURLOPT_TIMEOUT => 180));
+        $body = '';
+        for ($try = 1; $try <= 3; $try++) { // Zenodo sometimes answers 503 for a while
+            $body = curl_exec($ch);
+            $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            if ($body !== false && ($code == 200 || $code == 0)) break; // 0: file:// (tests)
+            $body = ''; if ($try < 3) sleep(20);
+        }
+        $published = array();
+        foreach (preg_split('/\r?\n/', (string) $body) as $line) if (preg_match('/^([0-9a-f]{64})\s+\*?(.+)$/', trim($line), $m)) $published[$m[2]] = $m[1];
+        if (!$published) { echo "NOTE: Cannot read the published checksums.sha256 [$url]\n"; return false; }
+        $ret = array();
+        foreach ($files as $name => $path) {
+            if (!isset($published[$name])) { $ret[$name] = 'new'; continue; }
+            $ret[$name] = (self::file_sha256($path) === $published[$name]) ? 'unchanged' : 'changed';
+        }
+        return $ret;
+    }
     function prepare_zenodo_upload_files($files, $work_dir)
     {   /* (Dec 14, 2026) the files to upload to one Zenodo record, by the 25 MB rule (GZIP_THRESHOLD_MB), decided per record.
            $files: name on Zenodo => local path, e.g. array('Taxon.tsv' => '.../input_files/Taxon.tsv', 'Traits.tsv' => '...').
@@ -1021,7 +1055,7 @@ class ZenodoTraitBankAPI
         $contributors = $people($m['contributors'] ?? array(), true);
         $license = is_array($m['license'] ?? null) ? (string) ($m['license']['id'] ?? '') : (string) ($m['license'] ?? '');
         return array('id' => $rec['id'] ?? null, 'title' => (string) ($m['title'] ?? ''), 'creators' => $creators, 'contributors' => $contributors,
-                     'description' => (string) ($m['description'] ?? ''), 'license' => $license,
+                     'description' => (string) ($m['description'] ?? ''), 'license' => $license, 'keywords' => array_values((array) ($m['keywords'] ?? array())),
                      'doi' => (string) ($rec['doi'] ?? ''), 'conceptdoi' => (string) ($rec['conceptdoi'] ?? ''));
     }
     function zenodo_draft_status($draft_id, $uploads, $options = array())

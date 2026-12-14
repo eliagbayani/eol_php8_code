@@ -95,6 +95,28 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
 
         // a new record: its metadata first, so a missing setting stops the run before the files are made
         if($name !== '' && !($metadata = self::legacy_zenodo_metadata($name))) exit("\nNothing was uploaded.\n");
+        // (Dec 14, 2026) a new version: first compare our files with the published ones, by the latest version's checksums.sha256
+        // (no data file is downloaded). If nothing changed, nothing is gzipped or uploaded.
+        if($concept !== '') {
+            if(!($latest = $this->get_zenodo_info_using_conceptID($concept, 0))) exit("\nERROR: Cannot get the latest version of [$concept].\n");
+            echo "\nLatest published version of [$concept]: record {$latest['id']}, files: [" . implode('], [', array_column($latest['files'], 'key')) . "]\n";
+            // guard: only a record made by this task (keyword "TraitBank from DwCA"), never e.g. the source DwCA's own record
+            if(!($meta = $this->zenodo_record_metadata($concept))) exit("\nERROR: Cannot read the metadata of [$concept].\n");
+            if(!in_array(self::ZENODO_KEYWORD, $meta['keywords'])) exit("\nERROR: [$concept] \"{$meta['title']}\" doesn't have the keyword \"" . self::ZENODO_KEYWORD . "\", so it isn't a record made by this task (is it the source DwCA's record?). Nothing was uploaded.\n");
+            if(($cmp = $this->compare_with_published_checksums($latest, $files)) !== false) {
+                echo "Compared with its checksums.sha256 (SHA-256 of the decompressed files):\n";
+                foreach($cmp as $n => $how) echo "  $n: " . ($how == 'unchanged' ? "unchanged" : ($how == 'changed' ? "CHANGED" : "new (not in the published checksums.sha256)")) . "\n";
+                // the same files, and the 25 MB rule would give the same set of files (still gzipped) -> nothing to do
+                $still_gz = false; foreach($files as $f) if(filesize($f) >= self::GZIP_THRESHOLD_MB * 1024 * 1024) $still_gz = true;
+                $same_set = $still_gz && !array_diff(array_column($latest['files'], 'key'), array_merge(array_map(fn($n) => "$n.gz", array_keys($files)), array('checksums.sha256')));
+                if(!array_diff($cmp, array('unchanged')) && $same_set) {
+                    echo "\nZenodo's latest version (record {$latest['id']}) already has these exact files. Nothing was uploaded.\n";
+                    $this->last_upload_status = 'unchanged';
+                    return array('unchanged' => true);
+                }
+            }
+            else echo "The latest version has no checksums.sha256: compared by MD5 after the files are prepared.\n";
+        }
         echo "\nFiles of [$folder]:\n";
         $work = "$base/zenodo_upload";
         if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
@@ -147,7 +169,6 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             elseif($ret && $ret['concept_id'] !== '') { file_put_contents($concept_file, $ret['concept_id'] . "\n"); self::say_next_command($ret['concept_id'], $folder, $concept_file); }
         }
         else { // a new version: the files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz)
-            if(!($latest = $this->get_zenodo_info_using_conceptID($concept, 0))) exit("\nERROR: Cannot get the latest version of [$concept].\n");
             $remove = array_values(array_diff(array_column($latest['files'], 'key'), array_keys($uploads)));
             if($remove) echo "Not in this upload, removed from the new version: [" . implode('], [', $remove) . "]\n";
             $names = array_keys($uploads); $first = array_shift($names);
@@ -185,9 +206,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                    . "What it does: it lets you confirm that the files you have are complete and exactly the ones published here (e.g. after a broken download).</p>"
                    . "\n<p>How to use it: put checksums.sha256 in the same folder as the decompressed files and run<br><code>sha256sum -c checksums.sha256</code> (Linux), or<br>"
                    . "<code>shasum -a 256 -c checksums.sha256</code> (macOS).<br>Each file should be reported as <code>OK</code>.</p>";
-            // right after our opening lines, before the source record's (long) description
-            $at = strpos($desc, "\n<p><strong>About the source DwCA:</strong></p>");
-            $desc = ($at === false) ? $desc . $howto : substr($desc, 0, $at) . $howto . substr($desc, $at);
+            $desc .= $howto; // after "About the source DwCA" and our lines, before the "auto uploaded by" line
         }
         return self::add_auto_upload_line($desc, self::ZENODO_TOOL);
     }
@@ -217,12 +236,14 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             echo "\nERROR: No " . (!$creators ? "creators" : "license") . " for [$name]. Give \"source_concept_id\" (the source DwCA's Zenodo record), or add a row for [$name] to [$settings]: name, source_concept_id, creators, license.\n";
             return false;
         }
-        $desc = "<p>Taxon.tsv and Traits.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
+        // (Dec 14, 2026) order: "About the source DwCA" (the source record's own description) first, then our lines, then (finish_zenodo_description())
+        // how to open the files and the "auto uploaded by" line. The source's "auto uploaded by" lines are left out (they are about the source's uploads).
+        $desc = '';
+        $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
+        if($src_desc !== '') $desc .= "<p><strong>About the source DwCA:</strong></p>\n" . $src_desc . "\n";
+        $desc .= "<p>Taxon.tsv and Traits.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
         $doi = $src ? ($src['conceptdoi'] ?: $src['doi']) : '';
         if($doi !== '') $desc .= "\n<p>Source DwCA: <a href=\"https://doi.org/$doi\">https://doi.org/$doi</a></p>";
-        // the source record's own description, after ours, without its "auto uploaded by" lines (those are about the source's uploads)
-        $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
-        if($src_desc !== '') $desc .= "\n<p><strong>About the source DwCA:</strong></p>\n" . $src_desc;
         $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => $desc, // + how to use the files and the "auto uploaded by" line: see finish_zenodo_description()
                           'creators' => $creators, 'keywords' => array(self::ZENODO_KEYWORD), 'license' => $license, 'access_right' => 'open',
                           'communities' => array(array('identifier' => self::ZENODO_COMMUNITY)));

@@ -41,6 +41,9 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
       accepts it. A rerun on an existing draft updates its metadata and community.
     - A draft's ID is saved in TB_files_from_DwCA/[folder]/zenodo.draft_id; once published, the concept ID in zenodo.concept_id, and "name" is refused
       after that (use "concept_id"), so no second record is made.
+    - New version ("concept_id"): only of a record with the keyword "TraitBank from DwCA" (never the source DwCA's own record). First, our
+      Taxon.tsv/Traits.tsv are compared with the latest version's checksums.sha256 (only that small file is downloaded): each is reported
+      unchanged / CHANGED / new, and if nothing changed, nothing is gzipped or uploaded.
     - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz);
       nothing is uploaded if Zenodo already has these exact files.
 

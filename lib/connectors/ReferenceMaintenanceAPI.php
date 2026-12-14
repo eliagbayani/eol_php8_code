@@ -1214,7 +1214,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $header = fn($result) => array("Compared: our master sources.tsv (record $local_record) with Zenodo's latest version (record {$latest['id']})", "Result: $result");
         if($ret['identical']) {
             echo "\nIDENTICAL: our master is the same file as Zenodo's latest version. Rows: " . number_format(self::count_data_rows($local_file)) . "\n";
-            if(Functions::prepend_report_header($report_file, $header("identical files"), array('where', 'identifier', 'citation'))) $ret['report'] = $report_file;
+            if(Functions::prepend_report_header($report_file, $header("identical files"), array('where', 'identifier', 'citation'), true)) $ret['report'] = $report_file;
             return $ret;
         }
 
@@ -1261,7 +1261,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         echo "Identifiers on both, with a different citation: " . number_format(count($diff_ids)) . "\n";
         if(!$report) {
             echo "Same rows: the files differ only in their header, row order or line endings.\n";
-            if(Functions::prepend_report_header($report_file, $header("same rows; the files differ only in their header, row order or line endings"), array('where', 'identifier', 'citation'))) $ret['report'] = $report_file;
+            if(Functions::prepend_report_header($report_file, $header("same rows; the files differ only in their header, row order or line endings"), array('where', 'identifier', 'citation'), true)) $ret['report'] = $report_file;
             return $ret;
         }
         foreach(array_slice($report, 0, 10) as $line) echo "    " . mb_substr($line, 0, 150) . "\n";

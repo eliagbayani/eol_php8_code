@@ -2763,11 +2763,39 @@ class Functions
         foreach((array) $lines as $line) $out .= $prefix . $line . "\n";
         return $out;
     }
-    public static function prepend_report_header($file, $lines = array(), $columns = null)
-    {   /* (Dec 10, 2026) puts report_header($lines) at the top of the report $file, which is then ALWAYS there, also when this run found
-           nothing (then it is the header [+ the column row]). A .tsv gets '# ' header lines; a .txt gets them plain, then a blank line.
+    public static function remove_dated_reports($file, $why = '')
+    {   /* (Dec 14, 2026) deletes the report $file and the same report's other dated files: the same name with any date (YYYY-MM-DD),
+           e.g. 22948711_checkErrors_debug_2026-12-14.txt also removes 22948711_checkErrors_debug_2026-12-11.txt. Other reports are not touched
+           (the name before the date must be the same), and neither are obsolete x_ files. Returns the number of files removed. */
+        $dir = dirname($file); $base = basename($file);
+        if(!preg_match('/^(.*)\d{4}-\d\d-\d\d(\.[A-Za-z0-9]+)$/', $base, $m) || !is_dir($dir)) { if(is_file($file) && @unlink($file)) return 1; return 0; }
+        $n = 0;
+        foreach(scandir($dir) as $f) {
+            if(preg_match('/^' . preg_quote($m[1], '/') . '\d{4}-\d\d-\d\d' . preg_quote($m[2], '/') . '$/', $f) && @unlink("$dir/$f")) $n++;
+        }
+        if($why !== '') echo "\nNo report [$base]: $why" . ($n ? " (older reports removed: $n)" : '') . "\n";
+        return $n;
+    }
+    public static function report_has_rows($file)
+    {   // (Dec 14, 2026) true if the .tsv/.txt $file has a data row after its column row ('# ' header lines and blank lines don't count)
+        if(!is_file($file) || !($fh = @fopen($file, 'r'))) return false;
+        $seen = 0;
+        while(($line = fgets($fh)) !== false) {
+            if(trim($line) === '' || substr($line, 0, 2) == '# ') continue;
+            if(++$seen >= 2) { fclose($fh); return true; } // the 1st is the column row
+        }
+        fclose($fh);
+        return false;
+    }
+    public static function prepend_report_header($file, $lines = array(), $columns = null, $keep_if_empty = false)
+    {   /* (Dec 14, 2026) a report with no data row (no file, or only the column row) is no longer written: it is deleted, with the same report's
+           older dated files, and false is returned, so no old report is left that could look current. $keep_if_empty = true keeps the old
+           behavior (always written), e.g. References Maintenance's compare reports, which its page links to. */
+        /* (Dec 10, 2026) puts report_header($lines) at the top of the report $file (with $keep_if_empty, also when this run found nothing:
+           then it is the header [+ the column row]). A .tsv gets '# ' header lines; a .txt gets them plain, then a blank line.
            $file must be this run's (written fresh, or not there yet): with no $file, it is created with the header and $columns (a .tsv's
            column names, array or tab-separated string). Streamed, so a big report isn't loaded into memory. Returns true, or false. */
+        if(!$keep_if_empty && !self::report_has_rows($file)) { self::remove_dated_reports($file, 'nothing to report in this run'); return false; }
         $tsv    = (strtolower(pathinfo($file, PATHINFO_EXTENSION)) == 'tsv');
         $header = self::report_header($lines, $tsv ? '# ' : '') . ($tsv ? '' : "\n");
         $part   = "$file.part";
@@ -2782,7 +2810,13 @@ class Functions
     public static function start_print_debug($this_debug, $resource_id, $destination_folder = false, $header_lines = null)
     {   // (Dec 10, 2026) $header_lines (array): the report is ALWAYS written, also with nothing to report, and starts with
         //   report_header($header_lines): when it ran, and what it checked. Without it (null), as before: no file when $this_debug is empty.
+        //   (Dec 14, 2026) with $header_lines too: no file when $this_debug is empty, and the report's older dated files are deleted (returns false).
         if(!$this_debug && $header_lines === null) { echo "\nNo print_debug.\n"; return; }
+        if(!$this_debug) { // (Dec 14, 2026) nothing to report: no file is written, and the same report's older dated files are deleted
+            $dir = $destination_folder ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/');
+            self::remove_dated_reports(rtrim($dir, '/') . '/' . $resource_id . "_debug_" . date('Y-m-d') . ".txt", 'nothing to report in this run');
+            return false;
+        }
         if(!$destination_folder) $destination_folder = CONTENT_RESOURCE_LOCAL_PATH;
         else {
             if(!is_dir($destination_folder)) exit("\nERROR: Destination folder in: [start_print_debug()] is not found.\n");
@@ -2791,7 +2825,7 @@ class Functions
         if(in_array($resource_id, array('gen_map_data_via_gbif_csv'))) $attrib = "a"; //new 2025
         $file = $destination_folder .'/'. $resource_id."_debug_".date('Y-m-d').".txt";
         $WRITE = Functions::file_open($file, $attrib);
-        if($header_lines !== null) fwrite($WRITE, self::report_header($header_lines) . ($this_debug ? "\n" : "\nNothing to report in this run.\n"));
+        if($header_lines !== null) fwrite($WRITE, self::report_header($header_lines) . "\n");
         foreach((array) $this_debug as $topic => $arr) {
             fwrite($WRITE, "=============================================================[".date('Y-m-d')."]\n");
             fwrite($WRITE, $topic."\n");

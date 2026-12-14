@@ -7,7 +7,7 @@ e.g. php update_resources/connectors/analyze_MoF.php _ '{"resource_id": "Amphibi
 
 What it does:
 Reads a DwCA and writes a new one in which the MeasurementOrFact (MoF), Association and Occurrence records are checked against
-the EOL terms list. Records that can't be supported by the terms list are dropped; unknown URIs in qualifier fields are blanked.
+the EOL terms list. Records that can't be supported by the terms list are dropped; URIs in qualifier fields that aren't in the terms list are blanked.
 DwCA_Utility copies all other extensions (taxon, media, reference, agent, vernacular, etc.) as-is.
 
 Terms list (the authority on terms):
@@ -45,8 +45,11 @@ Rules:
   6. Every orphaned occurrence is dropped: one that no included MoF row and no included association uses (as occurrenceID or
      targetOccurrenceID). This covers occurrences that lost all their records here, and occurrences that were already
      orphaned in the source; the run log counts the two separately.
-  7. Qualifier fields: a URI value not in EOL values is blanked, and the record is included. Plain-text (non-URI) values are
+  7. Qualifier fields: a URI value not in the terms list is blanked, and the record is included. Plain-text (non-URI) values are
      left as-is. Only included records are looked at.
+     (Dec 14, 2026) A URI that is in the terms list, but not as a `value` term (e.g. bodyPart UBERON_0001017, "central nervous system",
+     a `metadata` term), is kept, not blanked, and listed in the warning-rows report: "bodyPart [URI] ([name]) is in the terms list as
+     metadata, not value, but it was kept". Before, it was blanked like an unknown URI.
        MoF:         measurementUnit, statisticalMethod, sex, lifeStage, bodyPart, measurementDeterminedBy
        Association: measurementDeterminedBy
        Occurrence:  sex, lifeStage, reproductiveCondition, establishmentMeans, physiologicalState, bodyPart
@@ -109,7 +112,8 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   not a measurement or metadata term") is no longer deleted: the row is kept, with a warning (see below)
   Undefined aType                                     - association types not in the terms list (rule 4)
   Orphaned occurrences in the source (deleted)        - count (rule 6)
-  Blanked [extension].[field] (URI not in EOL values) - each blanked URI with its number of records (rule 7)
+  Blanked [extension].[field] (URI not in the terms list) - each blanked URI with its number of records (rule 7)
+  Kept [extension].[field] (in the terms list, but not as a value term) - (Dec 14, 2026) each such URI, its type(s) and number of records (rule 7)
   MoF rows pointing to a missing occurrence (deleted) - rows and distinct occurrenceIDs (rule 8)
   References: identifier replaced by DOI_URL          - counts by Full Reference Search status, merged rows
   Rows deleted (MoF and associations), by reason      - (Nov 30, 2026) each reason with its number of rows, and the total
@@ -124,7 +128,8 @@ Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_
   kept as a regular trait. With an empty or non-value measurementValue it is deleted ("mType is an EOL association term, but measurementValue is not a value term").
   (Dec 7, 2026) a measurementType that is a `value` term, on a trait row or a context/child row (e.g. Body Type's https://www.wikidata.org/entity/Q13415392).
   (Dec 11, 2026) Every value blanked by rule 7, one line per value: table MoF, association or occurrence, the row's IDs, and the warning
-  "blanked [field] (URI not in EOL values): [URI]". The row itself is kept. For an occurrence, the measurementID column has the measurementIDs of its MoF rows. Columns named like the deleted rows', since association and occurrence rows are in it too.
+  "blanked [field] (URI not in the terms list): [URI]". The row itself is kept. (Dec 14, 2026) A URI in the terms list as another type
+  is kept, one line per value: "[field] [URI] ([name]) is in the terms list as [type], not value, but it was kept". For an occurrence, the measurementID column has the measurementIDs of its MoF rows. Columns named like the deleted rows', since association and occurrence rows are in it too.
   Debug report section: "Rows kept with a warning (MoF, plus blanked values), by warning" (the blanked ones counted by field).
 
 Passes:
@@ -194,6 +199,7 @@ class AnalyzeMoF_API
         $ret = $func->generate_measurements_values_associations();
         $this->eol_term_values = $ret['values']; $this->eol_term_measurements = $ret['measurements']; $this->eol_term_associations = $ret['associations'];
         $this->eol_term_metadata = @$ret['metadata'] ?: array();
+        $this->eol_term_names = @$ret['names'] ?: array(); // (Dec 14, 2026) rule 7: a URI in the terms list under any type is kept
         if(!$this->eol_term_metadata) exit("\nERROR: no metadata terms loaded; context and child MoF rows can't be checked. Will terminate.\n");
         echo "\neol_term_values: [".count($this->eol_term_values)."]";
         echo "\neol_term_metadata: [".count($this->eol_term_metadata)."]";
@@ -222,6 +228,7 @@ class AnalyzeMoF_API
             'association' => array('measurementDeterminedBy'),
             'occurrence'  => array('sex', 'lifeStage', 'reproductiveCondition', 'establishmentMeans', 'physiologicalState', 'bodyPart'));
         $this->blanked = array();       // "class.field" => array(uri => number of records blanked)
+        $this->kept_other_type = array(); // (Dec 14, 2026) "class.field" => array(uri => number of records): in the terms list, but not as a value term; kept
         $this->occ_to_blank = array();  // (Dec 11, 2026) occurrenceID => measurementIDs of its kept MoF rows, for the occurrences rule 7 blanks a value of
         $this->child_parent = array();  // measurementID => parentMeasurementID
         // Rule 8: occurrenceIDs present in the occurrence table; MoF rows pointing to any other occurrenceID are deleted.
@@ -316,7 +323,11 @@ class AnalyzeMoF_API
         foreach($this->blanked as $class_field => $uris) {
             $n = array_sum($uris);
             echo "\nBlanked [$class_field]: [$n] values, [".count($uris)."] distinct URIs";
-            foreach($uris as $uri => $rows) $this->debug["Blanked $class_field (URI not in EOL values)"]["$uri  (records: $rows)"] = '';
+            foreach($uris as $uri => $rows) $this->debug["Blanked $class_field (URI not in the terms list)"]["$uri  (records: $rows)"] = '';
+        }
+        foreach($this->kept_other_type as $class_field => $uris) { // (Dec 14, 2026)
+            echo "\nKept [$class_field], in the terms list but not as a value term: [".array_sum($uris)."] values, [".count($uris)."] distinct URIs";
+            foreach($uris as $uri => $rows) $this->debug["Kept $class_field (in the terms list, but not as a value term)"]["$uri  (" . self::term_types($uri) . "; records: $rows)"] = '';
         }
         echo "\n";
 
@@ -579,11 +590,27 @@ class AnalyzeMoF_API
         @$this->warning_counts[$why]++;
         self::write_warning_row(array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why));
     }
-    private function log_blanked_row($class, $rec, $field, $uri)
+    private function term_types($uri)
+    {   // (Dec 14, 2026) the terms list's type(s) of a URI, other than value, e.g. "metadata"; '' if the URI isn't in the terms list
+        $types = array();
+        if(isset($this->eol_term_measurements[$uri])) $types[] = 'measurement';
+        if(isset($this->eol_term_associations[$uri])) $types[] = 'association';
+        if(isset($this->eol_term_metadata[$uri]))     $types[] = 'metadata';
+        if(!$types && isset($this->eol_term_names[$uri])) $types[] = 'another type';
+        return implode(', ', $types);
+    }
+    private function log_blanked_row($class, $rec, $field, $uri, $types = '')
     {   // (Dec 11, 2026) a value blanked by rule 7 (URI not in EOL values): the row is kept, so it goes to the warning-rows report, one line per blanked value.
         // Counted by field (not by URI) in the summary; the counts by URI stay in the main report ("Blanked [class.field]").
-        @$this->warning_counts["blanked $class.$field (URI not in EOL values)"]++;
-        $why = "blanked $field (URI not in EOL values): $uri";
+        if($types !== '') { // (Dec 14, 2026) in the terms list as another type: kept, not blanked
+            $name = (string) @$this->eol_term_names[$uri];
+            @$this->warning_counts["$class.$field is in the terms list, but not as a value term (kept)"]++;
+            $why = "$field $uri" . ($name !== '' ? " ($name)" : '') . " is in the terms list as $types, not value, but it was kept";
+        }
+        else {
+            @$this->warning_counts["blanked $class.$field (URI not in the terms list)"]++;
+            $why = "blanked $field (URI not in the terms list): $uri";
+        }
         if($class == 'association') $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why);
         elseif($class == 'occurrence') { // the measurementIDs of its kept MoF rows (Traits.tsv has no occurrenceID), joined with '|'
             $mIDs = (array) @$this->occ_to_blank[(string) @$rec['occurrenceID']];
@@ -728,7 +755,7 @@ class AnalyzeMoF_API
             //=========================================================================================================
             if($what == 'collect_occ') { // 0: occurrenceIDs present in the occurrence table (rule 8)
                 if($oID = @$rec['occurrenceID']) $this->occ_exists[$oID] = '';
-                // (Dec 11, 2026) the occurrences that rule 7 will blank a value of: their MoF rows' measurementIDs go in the warning-rows report (log_blanked_row())
+                // (Dec 11, 2026) the occurrences that rule 7 will blank a value of (Dec 14: or keep with a warning): their MoF rows' measurementIDs go in the warning-rows report (log_blanked_row())
                 if($oID) foreach($this->blank_fields['occurrence'] as $field) {
                     $val = trim((string) @$rec[$field]);
                     if(substr($val, 0, 4) == 'http' && !isset($this->eol_term_values[$val])) { $this->occ_to_blank[$oID] = array(); break; }
@@ -778,10 +805,15 @@ class AnalyzeMoF_API
                 if($class != "reference" && isset($rec['source'])) $rec['source'] = self::map_source($rec['source']); // (Nov 27, 2026) a source that is a reference identifier
                 if($class != "reference") self::add_used_refs($rec, $this->ref_uses_out); // (Nov 27, 2026) for the orphan check
 
-                // Rule 7: blank URI values not in EOL values in the qualifier fields; $rec is modified before $o is populated below.
+                // Rule 7: blank URI values not in the terms list in the qualifier fields; $rec is modified before $o is populated below.
                 foreach($this->blank_fields[$class] ?? array() as $field) {
                     $val = trim((string) @$rec[$field]);
                     if(substr($val, 0, 4) == 'http' && !isset($this->eol_term_values[$val])) {
+                        if(($types = self::term_types($val)) !== '') { // (Dec 14, 2026) in the terms list as another type, e.g. metadata: kept, with a warning
+                            @$this->kept_other_type["$class.$field"][$val]++;
+                            self::log_blanked_row($class, $rec, $field, $val, $types);
+                            continue;
+                        }
                         @$this->blanked["$class.$field"][$val]++;
                         self::log_blanked_row($class, $rec, $field, $val); // (Dec 11, 2026) every blanked value, with its row, in the warning-rows report
                         $rec[$field] = '';

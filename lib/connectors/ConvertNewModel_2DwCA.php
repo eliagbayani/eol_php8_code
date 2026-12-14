@@ -90,7 +90,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         // References Maintenance (ReferenceMaintenanceAPI::get_all_UndefinedRefIDs_files()) reads it there
         $this->move_old_debug_files($concept_id, 'UndefinedRefIDs'); //old reports in the resources folder root
         $this->undefined_refs_folder = $this->get_dataset_debug_folder($concept_id) ?: rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/'); //can't resolve: the old location
-        // (Dec 9, 2026) when this run was, and the master it was checked against; (Dec 10, 2026) written by start_print_debug() itself, always
+        // (Dec 9, 2026) when this run was, and the master it was checked against; (Dec 10, 2026) written by start_print_debug() itself.
+        // (Dec 14, 2026) only when something is listed; otherwise no file, and the dataset's older UndefinedRefIDs reports are deleted
         Functions::start_print_debug(@$this->debug['referenceIDs'], $concept_id.'_UndefinedRefIDs', $this->undefined_refs_folder, self::undefined_refs_header_lines($concept_id));
         $this->undefined_refs_line = self::undefined_refs_summary($concept_id); // (Dec 7, 2026) also printed again at the very end of the run
         echo "\n" . $this->undefined_refs_line . "\n";
@@ -127,7 +128,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $real = array_values(array_filter($ids, fn($id) => trim((string) $id) !== '' && trim((string) $id) !== '#N/A'));
         $na   = count($ids) - count($real); // placeholders such as #N/A: not candidates
         $file = self::undefined_refs_report_file($concept_id); // (Dec 8, 2026) the dataset's debug/ folder
-        if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv: see [$file]"; // (Dec 9, 2026) a report is written every run
+        if(!$ids) return "References: all identifiers (referenceID, source, contributor) are in the master sources.tsv (no report written)"; // (Dec 14, 2026) no file when nothing is missing
         $line = number_format(count($real)) . " identifier" . (count($real) == 1 ? '' : 's') . " not in the master sources.tsv";
         if($na) $line .= ", plus $na placeholder" . ($na == 1 ? '' : 's') . " (#N/A or blank)";
         return "References: $line: see [$file]";
@@ -234,7 +235,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $msg = "$field in $input_name: " . number_format(count($check['first'])) . " distinct; on more than one row: " . number_format(count($dups)) . " (" . number_format($rows) . " rows); blank: " . number_format($check['blank']);
         echo "\n$msg\n"; $this->debug['counts']["$field check"] = $msg;
         $header = array("Dataset: $dataset ($input_name)", "Result: $msg");
-        if(!$dups) { Functions::prepend_report_header($file, $header); return; } // (Dec 10, 2026) every ID unique: the report says so
+        if(!$dups) { Functions::prepend_report_header($file, $header); return; } // (Dec 14, 2026) every ID unique: no report, older ones deleted
         $this->dup_line_set = array();
         foreach($dups as $id => $lines) { $this->dup_line_set[$check['first'][$id]] = (string) $id; foreach($lines as $l) $this->dup_line_set[$l] = (string) $id; }
         unset($check); // free memory before the second read
@@ -455,7 +456,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         else {
             self::process_table($local, 'generate_MVA');
             return array('values' => $this->eol_term_values, 'measurements' => $this->eol_term_measurements, 'associations' => $this->eol_term_associations,
-                         'metadata' => @$this->eol_term_metadata ?: array()); //metadata: used by AnalyzeMoF_API.php for context and child MoF rows
+                         'metadata' => @$this->eol_term_metadata ?: array(), //metadata: used by AnalyzeMoF_API.php for context and child MoF rows
+                         'names' => @$this->eol_term_names ?: array()); //(Dec 14, 2026) uri => name, every type: for AnalyzeMoF_API.php's rule 7 warnings
         }
     }
     private function generate_MVA($rec)
@@ -473,6 +475,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             [incompatible with clade] => 
             [exclusive to clade] => 
         )*/
+        if(substr($rec['uri'], 0, 4) == 'http') $this->eol_term_names[trim($rec['uri'])] = trim((string) @$rec['name']); //(Dec 14, 2026) every type
         if($rec['type'] == 'value') {
             if(substr($rec['uri'], 0, 4) == 'http') $this->eol_term_values[trim($rec['uri'])] = '';       //list of URI values
         }

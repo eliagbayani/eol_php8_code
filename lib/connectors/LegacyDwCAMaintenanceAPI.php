@@ -543,7 +543,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         $assoc = $assoc_meta ? self::conv_write_association_rows($f, $assoc_meta, $taxa, $occ, $head, $taxa_with_traits) : null;
         if(!$assoc_meta) @unlink(self::conv_assoc_not_written_file()); // a same-day rerun: no stale report
-        if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array("Dataset: {$this->conv_name}", "Result: no association table in this DwCA"), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 10, 2026) a report every run
+        if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array("Dataset: {$this->conv_name}", "Result: no association table in this DwCA"), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 14, 2026) nothing to report: no file, older ones deleted
         fclose($f);
 
         // child rows whose top-level parent wasn't written
@@ -631,7 +631,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $ret['written']++;
         }
         if($report) fclose($report);
-        // (Dec 10, 2026) always written, starting with when this run was; none left out = the header and the column row only
+        // (Dec 10, 2026) starts with when this run was. (Dec 14, 2026) none left out: no file, and the older ones are deleted (Functions::prepend_report_header())
         Functions::prepend_report_header($ret['file'], array("Dataset: {$this->conv_name}", "Result: " . number_format($ret['read']) . " associations read, "
             . number_format($ret['written']) . " written, " . number_format($ret['not written']) . " not written"), self::ASSOC_NOT_WRITTEN_COLUMNS);
         arsort($ret['reasons']);

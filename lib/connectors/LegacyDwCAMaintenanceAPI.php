@@ -98,6 +98,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\nFiles of [$folder]:\n";
         $work = "$base/zenodo_upload";
         if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
+        if($name !== '') $metadata['description'] = self::finish_zenodo_description($metadata['description'], array_keys($uploads));
         $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => self::ZENODO_TOOL);
         $new_opts = array('community' => self::ZENODO_COMMUNITY, // a new record's draft is put in the traitbank community, and submitted to it to publish
                           'message' => "<p>" . htmlspecialchars("Taxon.tsv and Traits.tsv converted from the $name DwCA") . " (keyword: " . self::ZENODO_KEYWORD . ").</p>");
@@ -168,6 +169,28 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         foreach(glob("$dir/*") as $f) @unlink($f);
         @rmdir($dir);
     }
+    static function finish_zenodo_description($desc, $file_names)
+    {   /* (Dec 14, 2026) a new record's description, finished: when the files are gzipped (with checksums.sha256), how to open them and what
+           checksums.sha256 is for (optional); then the "-(auto uploaded by TraitBank DwCA Maintenance MM-DD-YYYY)-" line at the bottom. */
+        if(in_array('checksums.sha256', $file_names)) {
+            $gz = array_values(array_filter($file_names, fn($f) => str_ends_with($f, '.gz')));
+            $list = implode(' ', $gz);
+            $howto = "\n<p><strong>How to open the files</strong></p>"
+                   . "\n<p>" . htmlspecialchars(implode(' and ', $gz)) . " are compressed with gzip. To use them, just decompress them: double-click each file "
+                   . "(macOS and most Linux desktops; on Windows use e.g. 7-Zip), or on the command line:<br><code>gunzip " . htmlspecialchars($list) . "</code><br>"
+                   . "This gives " . htmlspecialchars(implode(' and ', array_map(fn($f) => substr($f, 0, -3), $gz))) . ", tab-separated text files.</p>"
+                   . "\n<p><strong>checksums.sha256 (optional)</strong></p>"
+                   . "\n<p>Using this file is optional: most of the time you just decompress the files, as above.</p>"
+                   . "\n<p>What it is: a small text file with the SHA-256 checksum (a fingerprint) of each <em>decompressed</em> file. "
+                   . "What it does: it lets you confirm that the files you have are complete and exactly the ones published here (e.g. after a broken download).</p>"
+                   . "\n<p>How to use it: put checksums.sha256 in the same folder as the decompressed files and run<br><code>sha256sum -c checksums.sha256</code> (Linux), or<br>"
+                   . "<code>shasum -a 256 -c checksums.sha256</code> (macOS).<br>Each file should be reported as <code>OK</code>.</p>";
+            // right after our opening lines, before the source record's (long) description
+            $at = strpos($desc, "\n<p><strong>About the source DwCA:</strong></p>");
+            $desc = ($at === false) ? $desc . $howto : substr($desc, 0, $at) . $howto . substr($desc, $at);
+        }
+        return self::add_auto_upload_line($desc, self::ZENODO_TOOL);
+    }
     private function legacy_zenodo_metadata($name)
     {   /* (Dec 14, 2026) the deposit metadata of a new record for the legacy DwCA [name]. Creators and license come from the source DwCA's own
            Zenodo record ("source_concept_id", or the [name] row of update_resources/connectors/files/legacy_dwca_zenodo.tsv); the file's
@@ -200,7 +223,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // the source record's own description, after ours, without its "auto uploaded by" lines (those are about the source's uploads)
         $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
         if($src_desc !== '') $desc .= "\n<p><strong>About the source DwCA:</strong></p>\n" . $src_desc;
-        $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => self::add_auto_upload_line($desc, self::ZENODO_TOOL),
+        $metadata = array('upload_type' => 'dataset', 'title' => "$name (TraitBank from DwCA)", 'description' => $desc, // + how to use the files and the "auto uploaded by" line: see finish_zenodo_description()
                           'creators' => $creators, 'keywords' => array(self::ZENODO_KEYWORD), 'license' => $license, 'access_right' => 'open',
                           'communities' => array(array('identifier' => self::ZENODO_COMMUNITY)));
         if($contributors) $metadata['contributors'] = $contributors;

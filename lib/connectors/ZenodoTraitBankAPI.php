@@ -30,10 +30,10 @@ class ZenodoTraitBankAPI
     const PROTECTED_INPUT_FILES = array('22776838' => array('sources.tsv')); // 22776838 = References (Sources)
     // Zenodo files with an old name: renamed right after a download, so our tools only see the new name.
     // e.g. References versions published before Nov 27, 2026 have references.tsv (no header row), now sources.tsv.
-    // (Dec 14, 2026) the 25 MB rule, decided per record: if any data file of a record is GZIP_THRESHOLD_MB or more, all its data files
+    // (Dec 14, 2026) the gzip rule, decided per record (Dec 15, 2026: 50 MB, was 25 MB): if any data file of a record is GZIP_THRESHOLD_MB or more, all its data files
     // are uploaded gzipped (one .gz each, "gzip -n -9"), with checksums.sha256 of the unzipped files; below it, they stay plain.
     // See prepare_zenodo_upload_files(). (The master sources.tsv has its own rule: always sources.tsv.gz.)
-    const GZIP_THRESHOLD_MB = 25;
+    const GZIP_THRESHOLD_MB = 50; // (Dec 15, 2026) was 25
     const RENAMED_ZENODO_FILES = array('22776838' => array('references.tsv' => 'sources.tsv'));
     // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
     // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
@@ -990,7 +990,7 @@ class ZenodoTraitBankAPI
         return $ret;
     }
     function prepare_zenodo_upload_files($files, $work_dir)
-    {   /* (Dec 14, 2026) the files to upload to one Zenodo record, by the 25 MB rule (GZIP_THRESHOLD_MB), decided per record.
+    {   /* (Dec 14, 2026) the files to upload to one Zenodo record, by the gzip rule (GZIP_THRESHOLD_MB, 50 MB), decided per record.
            $files: name on Zenodo => local path, e.g. array('Taxon.tsv' => '.../input_files/Taxon.tsv', 'Traits.tsv' => '...').
            - All below the threshold: returned as they are (plain .tsv).
            - Any at or above it: every file is gzipped into $work_dir (gzip -n -9: no name or time stamp, so the same data always gives the

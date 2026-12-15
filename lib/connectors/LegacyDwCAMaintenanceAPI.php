@@ -73,7 +73,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   /* (Dec 14, 2026) uploads TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv (not Sources.tsv) to Zenodo:
              "name": a NEW record in the traitbank community, e.g. "FishBase" -> title "FishBase (TraitBank from DwCA)";
              "concept_id": a new version of that record.
-           The 25 MB rule (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB) and checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
+           The gzip rule (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB, 50 MB) and checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
            upload_new_version_to_zenodo(). Stops at a draft unless "publish": 1. "dry_run": 1 makes and checks the files, uploads nothing. */
         $folder  = trim((string) @$this->param['folder']);
         $name    = trim((string) @$this->param['name']);
@@ -106,7 +106,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if(($cmp = $this->compare_with_published_checksums($latest, $files)) !== false) {
                 echo "Compared with its checksums.sha256 (SHA-256 of the decompressed files):\n";
                 foreach($cmp as $n => $how) echo "  $n: " . ($how == 'unchanged' ? "unchanged" : ($how == 'changed' ? "CHANGED" : "new (not in the published checksums.sha256)")) . "\n";
-                // the same files, and the 25 MB rule would give the same set of files (still gzipped) -> nothing to do
+                // the same files, and the gzip rule (GZIP_THRESHOLD_MB) would give the same set of files (still gzipped) -> nothing to do
                 $still_gz = false; foreach($files as $f) if(filesize($f) >= self::GZIP_THRESHOLD_MB * 1024 * 1024) $still_gz = true;
                 $same_set = $still_gz && !array_diff(array_column($latest['files'], 'key'), array_merge(array_map(fn($n) => "$n.gz", array_keys($files)), array('checksums.sha256')));
                 if(!array_diff($cmp, array('unchanged')) && $same_set) {

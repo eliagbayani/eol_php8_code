@@ -27,7 +27,7 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "publish": 1}'  //publishes that draft (cannot be undone)
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "concept_id": "xxx", "folder": "FishBase_TraitBank"}'              //new version of the record [+ "publish": 1]
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
-    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 25 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB),
+    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 50 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB; Dec 15, 2026: was 25 MB),
       both are uploaded as .gz (gzip -n -9), with checksums.sha256 of the unzipped files; otherwise as plain .tsv.
     - Checks: 1. before uploading, each .gz unzips to the SHA-256 in checksums.sha256; 2. on the draft, each file's MD5 on Zenodo = ours;
       3. after publishing, the published record's MD5s = ours.

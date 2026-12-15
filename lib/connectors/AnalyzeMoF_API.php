@@ -394,7 +394,7 @@ class AnalyzeMoF_API
         echo "\nReferences: looking up their DOIs with Full Reference Search.\n" . FullReferenceSearchAPI::estimate_text($estimate) . "\n";
         $this->debug['References: identifier replaced by DOI_URL'][FullReferenceSearchAPI::estimate_text($estimate)] = '';
         self::progress_modulo($meta->file_uri); // counts reference.tab's lines (cached)
-        $this->ref_modulo = ($this->line_counts[$meta->file_uri] >= 100000) ? 1000 : 100; // (Dec 5, 2026) "references: N done" every 1,000 for a reference.tab of 100,000 rows or more, else every 100
+        $this->ref_modulo = ($this->line_counts[$meta->file_uri] >= 100000) ? 100000 : 100; // (Dec 16, 2026) "references: N done" every 100,000 for a reference.tab of 100,000 rows or more (was 1,000 since Dec 5), else every 100
         self::process_table($meta, 'collect_ref', 'reference');
         fclose($this->ref_tsv);
         $by = array(); foreach((array) $this->ref_counts as $status => $n) $by[] = "$status " . number_format($n);

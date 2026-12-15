@@ -357,6 +357,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // Not on the command line any more, so it lives in one place only.
         if(array_key_exists('source_citation', $this->param)) exit("\nERROR: \"source_citation\" isn't a parameter any more: it moved to " . self::SOURCE_CITATIONS_FILE . " (row [$name]). Remove it from the command.\n");
         $this->conv_source_citation = self::conv_lookup_source_citation($name);
+        // (Dec 15, 2026) AmphibiaWeb only: its taxa's source is https://amphibiaweb.org/species/{taxonID} (AMPHIBIAWEB_SOURCE_URL); '' for every other dataset
+        $this->conv_url_pattern = ($name === self::AMPHIBIAWEB_NAME) ? self::AMPHIBIAWEB_SOURCE_URL : '';
+        $this->conv_url_map = array();  // the DwCA's furtherInformationURL => the URL from the pattern (for Traits.tsv's source)
+        $this->conv_url_count = array('taxa' => 0, 'traits' => 0, 'not found' => array());
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
         echo "\nConverting [$dwca]\n      -> [{$this->conv_out_dir}input_files/]\n";
 
@@ -557,7 +561,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $this->conv_debug["Taxon: duplicate taxonID, only its first row written"]["taxonID {$rec['taxonID']}, line " . number_format($line)] = '';
                 continue;
             }
-            if($has_url) {
+            if($this->conv_url_pattern !== '') { // (Dec 15, 2026) the pattern's URL replaces the DwCA's furtherInformationURL
+                $u = $has_url ? trim((string) $rec['furtherInformationURL']) : '';
+                $new = str_replace('{taxonID}', rawurlencode($rec['taxonID']), $this->conv_url_pattern);
+                if($u !== '') $this->conv_url_map[$u] = $new;
+                $s = trim((string) @$rec['source']);
+                $parts = array();
+                foreach(explode('|', $s) as $p) if(($p = trim($p)) !== '' && $p !== $u) $parts[] = $p; // the old URL dropped, other values kept
+                $rec['source'] = self::conv_merge_values(implode('|', $parts), array($new));
+                unset($rec['furtherInformationURL']);
+                $this->conv_url_count['taxa']++;
+            }
+            elseif($has_url) {
                 $u = trim((string) $rec['furtherInformationURL']); $s = trim((string) @$rec['source']);
                 if($u !== '') {
                     if(in_array($u, array_map('trim', explode('|', $s)))) $url['already there']++;
@@ -585,7 +600,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                  number_format($taxon_ref_rows) . " rows; they're not in Sources.tsv unless Traits.tsv uses them too";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
         }
-        if($has_url) {
+        if($this->conv_url_pattern !== '') {
+            $l = "Taxon.tsv: source set from the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['taxa']) .
+                 " rows; the DwCA's furtherInformationURL not used";
+            echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
+        }
+        elseif($has_url) {
             $l = "Taxon.tsv: furtherInformationURL put in source in " . number_format($url['moved']) . " rows (appended with \"|\" to an existing source in " .
                  number_format($url['appended']) . "; already in source, not repeated, in " . number_format($url['already there']) . ")";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
@@ -756,6 +776,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             foreach($assoc['reasons'] as $why => $n) $lines[] = "  Association rows not written: $why: " . number_format($n);
             if($assoc['target taxa']) $lines[] = "Target taxa of the association rows: " . number_format($assoc['target taxa']) . " distinct, each a row in Taxon.tsv";
         }
+        if($this->conv_url_pattern !== '') { // (Dec 15, 2026)
+            $nf = $this->conv_url_count['not found'];
+            $lines[] = "Traits.tsv: source URLs replaced by the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['traits']) .
+                       " rows; source URLs not from Taxon.tsv (kept as they are): " . number_format(count($nf));
+            foreach($nf as $u => $n) $this->conv_debug["Traits.tsv: source URL not from Taxon.tsv, kept as it is (not replaced by the pattern)"]["$u  (rows: $n)"] = '';
+        }
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         if($has_contributor) self::conv_report_contributors();
         echo "\n";
@@ -766,6 +792,17 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $new = self::conv_reference_ids($rec['referenceID']);
             if($new !== $rec['referenceID']) { $this->conv_ref_changed++; $rec['referenceID'] = $new; }
             foreach(explode('|', $rec['referenceID']) as $id) if($id !== '') $this->conv_ref_used[$id] = '';
+        }
+        if($this->conv_url_pattern !== '' && (string) @$rec['source'] !== '') { // (Dec 15, 2026) a taxon's old URL becomes the pattern's URL
+            $parts = array(); $hit = false;
+            foreach(explode('|', $rec['source']) as $p) {
+                $p = trim($p); if($p === '') continue;
+                if(isset($this->conv_url_map[$p])) { $p = $this->conv_url_map[$p]; $hit = true; }
+                elseif(preg_match('/^https?:\/\//i', $p) && !in_array($p, $this->conv_url_map)) $this->conv_url_count['not found'][$p] = ($this->conv_url_count['not found'][$p] ?? 0) + 1;
+                $parts[] = $p;
+            }
+            $rec['source'] = implode('|', array_values(array_unique($parts)));
+            if($hit) $this->conv_url_count['traits']++;
         }
         self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into Sources.tsv
         foreach(explode('|', (string) @$rec['source']) as $s) if(($s = trim($s)) !== '') $this->conv_mof_src[$s] = ''; // (Dec 1, 2026) "|" only: a ";" may be part of a URL
@@ -1083,6 +1120,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\n$l\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }
+    /* (Dec 15, 2026) AmphibiaWeb only, no other dataset: each taxon's source in Taxon.tsv is https://amphibiaweb.org/species/{taxonID}
+       (e.g. https://amphibiaweb.org/species/1822), not the DwCA's long furtherInformationURL (e.g. http://amphibiaweb.org/cgi/amphib_query?
+       where-genus=Vitreorana&where-species=parvula&account=amphibiaweb). Traits.tsv's source values that are a taxon's furtherInformationURL get
+       that taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. */
+    const AMPHIBIAWEB_NAME       = '13318109_AmphibiaWeb'; // the convert's [name] (output folder 13318109_AmphibiaWeb_TraitBank)
+    const AMPHIBIAWEB_SOURCE_URL = 'https://amphibiaweb.org/species/{taxonID}';
     const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv'; // (Dec 1, 2026) in git; columns: name, source_citation
     private function conv_lookup_source_citation($name)
     {   // (Dec 1, 2026) this dataset's citation for its MoF source values: the row whose "name" is the convert's [name] (the output folder's

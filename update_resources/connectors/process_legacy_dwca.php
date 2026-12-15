@@ -57,6 +57,10 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       A source value that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1.
       Without a row, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
       It isn't a command-line parameter: "source_citation" on the command line is an ERROR.
+    - (Dec 15, 2026) AmphibiaWeb only (no other dataset): each taxon's source in Taxon.tsv is https://amphibiaweb.org/species/{taxonID}
+      (e.g. https://amphibiaweb.org/species/1822), not the DwCA's furtherInformationURL (e.g. http://amphibiaweb.org/cgi/amphib_query?
+      where-genus=Vitreorana&where-species=parvula&account=amphibiaweb); Traits.tsv's source values that are a taxon's furtherInformationURL get that
+      taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. See LegacyDwCAMaintenanceAPI::AMPHIBIAWEB_SOURCE_URL.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
       as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master_[date].tsv, or without "concept_id", the word before the
       first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv.

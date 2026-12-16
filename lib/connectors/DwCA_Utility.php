@@ -1207,7 +1207,7 @@ class DwCA_Utility
         $purpose = $options['purpose'];
         echo "\ncarry_over...[DwCA_Utility.php][$class][$meta->file_uri]\n"; $i = 0; $records = array();
         foreach(new FileIterator($meta->file_uri) as $line => $row) {
-            $i++; if(($i % 100000) == 0) echo "\n".number_format($i);
+            $i++; if(($i % 500000) == 0) echo "\n".number_format($i); // (Dec 17, 2026) every 500,000 (was 100,000)
             if($meta->ignore_header_lines && $i == 1) continue;
             if(!$row) continue;
             // $row = Functions::conv_to_utf8($row); //possibly to fix special chars. but from copied template

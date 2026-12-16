@@ -96,6 +96,37 @@ function command_boxes($text)
         $h .= "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($cmd) . "</code></div>";
     return $h;
 }
+function redownload_cmd($concept_id, $title)
+{   // the command that downloads one dataset's raw files again from Zenodo's latest version (as printed by the dataset checks)
+    $json = json_encode(array('concept_id' => (string) $concept_id, 'redownload_zip_file_YN' => 1, 'task' => 'download_only', 'what' => (string) $title), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_APOS);
+    return "php generate_csv_new_model.php _ '" . str_replace(array('":', ',"'), array('": ', ', "'), $json) . "'";
+}
+function redownload_boxes($items)
+{   /* (Dec 17, 2026) for each dataset to download again: its command with [Copy], and under it a [Re-download] button that runs exactly that
+       command (action 'redownload'), as Terms Maintenance's "OR you can click this button". $items: array(array(concept_id, title, Zenodo's latest record or '')) */
+    if(!$items) return '';
+    $h = "<p><b>Commands to run</b> (click [Copy], then paste in the container, in <code>update_resources/connectors</code>):</p>";
+    foreach($items as [$cid, $title, $expect])
+        $h .= "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(redownload_cmd($cid, $title)) . "</code></div>"
+            . "<form method='post' action='main.php' onsubmit='return busy(this);'>Or click this button "
+            . "<input type='hidden' name='action' value='redownload'><input type='hidden' name='concept_id' value='" . h($cid) . "'><input type='hidden' name='expect' value='" . h($expect) . "'>"
+            . "<input type='submit' value='Re-download' title='Downloads " . h($title) . " again from Zenodo'>, does exactly the same."
+            . "<span class='wait'> Downloading " . h($title) . " from Zenodo. This can take a few minutes<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
+    return $h;
+}
+function community_dataset($concept_id)
+{   // (Dec 17, 2026) the title of a dataset of the traitbank community that our pipeline downloads (from TB_files/TraitBank_datasets.csv, as last saved
+    // by the checks), or null: an unknown ID or a "TraitBank from DwCA" record (made by us, never downloaded) can't be re-downloaded from this page
+    $csv = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/TraitBank_datasets.csv";
+    if(!($fh = @fopen($csv, 'r'))) return null;
+    $fields = fgetcsv($fh, 0, ',', '"', ''); $title = null;
+    while(($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+        $r = array_combine($fields, array_pad($row, count($fields), ''));
+        if((string) $r['concept_id'] === (string) $concept_id && ($r['group'] ?? '') !== 'from_dwca') { $title = $r['title']; break; }
+    }
+    fclose($fh);
+    return $title;
+}
 function ids_table($ids)
 {   // (Dec 8, 2026) every ID of the unmappable-list check, with the datasets that cite it: the changes first (remove, add, to master), then the ones kept
     if(!$ids) return '';
@@ -215,6 +246,33 @@ if($action == 'download_refs') {
     }
     $action = '';
 }
+if($action == 'redownload') {
+    // (Dec 17, 2026) [Re-download], under each command of [Check all datasets against Zenodo] and [Check all processed datasets]: runs exactly redownload_cmd(),
+    // the command in the [Copy] box above it, in update_resources/connectors, as Terms Maintenance's [Download Terms file from Zenodo]. Then our copy's record is read again.
+    set_time_limit(0);
+    $cid    = preg_replace('/\D/', '', (string) ($_POST['concept_id'] ?? ''));
+    $expect = preg_replace('/\D/', '', (string) ($_POST['expect'] ?? '')); // Zenodo's latest record when the button was shown
+    $title  = $cid !== '' ? community_dataset($cid) : null;
+    $rec    = fn() => trim((string) @file_get_contents(CONTENT_RESOURCE_LOCAL_PATH . "TB_files/$cid.record_id"));
+    if($title === null) $out .= "<p class='bad'>Not a dataset of the TraitBank community that we download [" . h($cid) . "]. Run [Check all datasets against Zenodo] again. Nothing was downloaded.</p>";
+    elseif($expect !== '' && $rec() === $expect) // e.g. the form posted again: the same version is never downloaded twice
+        $out .= "<p class='good'><b>Already up to date:</b> our copy of " . h($title) . " is Zenodo's latest version (record " . h($expect) . "). Nothing was downloaded.</p>";
+    else {
+        $before = $rec();
+        $cmd = "cd " . escapeshellarg(dirname(__FILE__) . "/../../update_resources/connectors") . " && "
+             . preg_replace('/^php /', escapeshellarg(PHP_BINDIR . "/php") . " ", redownload_cmd($cid, $title)) . " 2>&1";
+        $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", (string) shell_exec($cmd))));
+        $after = $rec();
+        if($after !== '' && ($expect === '' || $after === $expect))
+            $out .= "<p class='good'><b>Downloaded:</b> our copy of " . h("$cid $title") . " is now Zenodo's latest version (record " . h($after) . ")"
+                  . ($before !== '' && $before !== $after ? ", was record " . h($before) : '') . ". Then run its Jenkins job in <i>03 Generate TB Files</i>.</p>";
+        else $out .= "<p class='bad'><b>The download didn't work:</b> our copy of " . h("$cid $title") . " is " . ($after === '' ? "still missing" : "still record " . h($after))
+                  . ($expect !== '' ? " (Zenodo's latest is record " . h($expect) . ")" : '') . ". See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
+                  . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(redownload_cmd($cid, $title)) . "</code></div>";
+        $out .= log_box($log);
+    }
+    $action = '';
+}
 // ---------- reports: no password ----------
 if($action == 'processed') {
     // = php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}'
@@ -234,15 +292,12 @@ if($action == 'processed') {
             foreach($todo as $label => $x) {
                 $out .= "<tr><td>" . h($label) . "</td><td><b>" . h($x['status']) . "</b></td><td>" . h($x['raw_record'] ? "record {$x['raw_record']}" : '-') . ($x['raw_date'] ? "<br>" . h($x['raw_date']) : '')
                       . "</td><td>" . h($x['processed_date'] ?: '-') . "</td><td>" . h($x['why']) . "</td></tr>";
-                if($x['status'] == 'download first') {
-                    $json = json_encode(array('concept_id' => $x['concept_id'], 'redownload_zip_file_YN' => 1, 'task' => 'download_only', 'what' => $x['title']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_APOS);
-                    $cmds[] = "php generate_csv_new_model.php _ '" . str_replace(array('":', ',"'), array('": ', ', "'), $json) . "'";
-                }
+                if($x['status'] == 'download first') $cmds[] = array($x['concept_id'], $x['title'], (string) $x['latest']); // (Dec 17, 2026) + [Re-download]
             }
             $out .= "</table>";
             if(array_filter($todo, fn($x) => in_array($x['status'], array('re-process', 'not processed yet'))))
                 $out .= "<p><b>re-process / not processed yet:</b> run the dataset's Jenkins job in <i>03 Generate TB Files</i> (it builds the <code>_TraitBank</code> folder).</p>";
-            if($cmds) $out .= "<p><b>download first:</b> download the raw files again, then run its Jenkins job.</p>" . command_boxes(implode("\n", $cmds));
+            if($cmds) $out .= "<p><b>download first:</b> download the raw files again, then run its Jenkins job.</p>" . redownload_boxes($cmds);
         }
         $out .= "<p><small>\"By file dates\": the processed files are compared with the raw files' download time. From the next run of each Jenkins job on,
                  the exact raw version used is recorded (<code>TB_files/&lt;concept_id&gt;.processed_record_id</code>) and used instead. Times are server time.</small></p>";
@@ -264,15 +319,15 @@ elseif($action == 'datasets') {
         else {
             $out .= "<p class='bad'><b>" . number_format($n_out) . " dataset(s) out of date or missing</b> (" . number_format($n_ok) . " up to date):</p><pre>";
             preg_match_all('/^Outdated:\s+\[(\d+) (.*)\] \((.*)\)$/m', $log, $m, PREG_SET_ORDER);
-            $cmds = array();
+            $items = array();
             foreach($m as $x) {
                 $out .= h("$x[1] $x[2]: $x[3]") . "\n";
-                $json = json_encode(array('concept_id' => $x[1], 'redownload_zip_file_YN' => 1, 'task' => 'download_only', 'what' => $x[2]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_APOS);
-                $cmds[] = "php generate_csv_new_model.php _ '" . str_replace(array('{"', '":', ',"'), array('{"', '": ', ', "'), $json) . "'";
+                $items[] = array($x[1], $x[2], preg_match("/Zenodo's latest is (\d+)/", $x[3], $z) ? $z[1] : ''); // (Dec 17, 2026) + a [Re-download] button each
             }
-            $out .= "</pre>";
-            if(count($m) > 1) $cmds[] = "php generate_csv_new_model.php _ '{\"task\": \"refresh_all_TraitBank_datasets\", \"include_Terms_YN\": 1, \"include_References_YN\": 1}'";
-            $out .= command_boxes(implode("\n", $cmds))
+            $out .= "</pre>" . redownload_boxes($items);
+            if(count($m) > 1) $out .= "<p>Or all of them in one go:</p>"
+                . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h("php generate_csv_new_model.php _ '{\"task\": \"refresh_all_TraitBank_datasets\", \"include_Terms_YN\": 1, \"include_References_YN\": 1}'") . "</code></div>";
+            $out .= ''
                   . (count($m) > 1 ? "<p><small>The last command downloads all the outdated ones in one go. Downloading Sources keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>"
                                    : "<p><small>Downloading Sources keeps our master; if Zenodo's copy has changes, use [Check Zenodo for changes].</small></p>");
         }

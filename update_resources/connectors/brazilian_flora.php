@@ -1,8 +1,7 @@
 <?php
 namespace php_active_record;
 /* 
-wget    http://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil -O lista_especies_flora_brasil.zip
-wget -q http://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil -O /extra/other_files/GBIF_DwCA/lista_especies_flora_brasil.zip
+wget -c "https://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil" -O /extra/other_files/GBIF_DwCA/lista_especies_flora_brasil.zip
 
 BF	Wednesday 2019-10-09 10:48:30 AM{"measurement_or_fact_specific.tab":407771,"occurrence_specific.tab":407771,"reference.tab":55234,"taxon.tab":122658,"vernacular_name.tab":9124,"time_elapsed":{"sec":923.5,"min":15.39,"hr":0.26}} Mac Mini
 BF	Wednesday 2019-10-09 10:46:32 AM{"measurement_or_fact_specific.tab":407771,"occurrence_specific.tab":407771,"reference.tab":55234,"taxon.tab":122658,"vernacular_name.tab":9124,"time_elapsed":{"sec":466.44,"min":7.77,"hr":0.13}} eol-archive
@@ -28,6 +27,31 @@ Here is the latest numbers now:
 [OpenData|https://opendata.eol.org/dataset/brazilian-flora/resource/04e94dff-d997-4e3f-946c-2c4bf5173256]
 Thanks.
 */
+
+/* ========== compilation steps: Dec 16, 2026
+Two PHP scripts made it, one after the other, from a copy of the Flora do Brasil archive downloaded on Oct 8, 2019.
+
+1. update_resources/connectors/brazilian_flora.php (library lib/connectors/BrazilianFloraAPI.php, called through DwCA_Utility.php, resource ID BF):
+   - Input: lista_especies_flora_brasil.zip, the Flora do Brasil IPT archive.
+     - It reads the local copy at webroot/other_files/GBIF_DwCA/lista_especies_flora_brasil.zip, dated Oct 8, 2019.
+     - Its notes say the online copy is "not available in eol-archive anymore".
+   - What it reads: Taxon, VernacularName, Reference, SpeciesProfile and Distribution. Traits come from SpeciesProfile and Distribution.
+   - Output: BF.tar.gz, dated May 16, 2025.
+2. update_resources/connectors/mov_taxaRef_toMOF.php ({"resource_id": "Brazilian_Flora"}, library lib/connectors/Mov_TaxaRef_2MOF_API.php):
+   - Input: BF.tar.gz.
+   - What it does: moves each taxon's reference onto that taxon's trait rows (Jen's request in DATA-1919).
+   - Output: Brazilian_Flora.tar.gz (May 16, 2025). This is the file on Zenodo and the one our job starts from.
+
+I checked the chain by comparing the tables: BF.tar.gz and Brazilian_Flora.tar.gz have the same occurrence and vernacular tables. 
+The taxon, trait and reference tables differ, which is what step 2 changes.
+
+How to get the source zip file:
+From: https://ipt.jbrj.gov.br/jbrj/resource?r=lista_especies_flora_brasil
+Get the URL: https://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil&v=393.434
+Download: 
+wget -c "https://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil&v=393.434" -O lista_especies_flora_brasil.zip
+
+========== */
 
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 $timestart = time_elapsed();

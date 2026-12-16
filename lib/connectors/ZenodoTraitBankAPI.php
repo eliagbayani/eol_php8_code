@@ -765,6 +765,8 @@ class ZenodoTraitBankAPI
             'tool'     => our tool's name, e.g. 'Terms Maintenance', 'References Maintenance', 'Full Reference Search': adds
                           "-(auto uploaded by <code>{tool}</code> MM-DD-YYYY)-" at the bottom of the description (earlier lines are kept;
                           see add_auto_upload_line()). Without it the description is left as copied from the previous version.
+            'description_filter' => (Dec 16, 2026) a function (string => string) applied to the description copied from the previous
+                          version, before the 'tool' line, e.g. to add a line it doesn't have yet. Without it the description is kept as copied.
             'token'    => Zenodo token; default the ZENODO_TOKEN constant. Sent only in the Authorization header.
             'domain'   => default $this->api['domain'] or https://zenodo.org; e.g. https://sandbox.zenodo.org (needs a sandbox token)
             'dry_run'  => true: only checks (the file, the token, the latest version, the same-file rule, 'remove_files') and says what
@@ -823,6 +825,7 @@ class ZenodoTraitBankAPI
             foreach ($remove as $old) echo "  - remove [$old]\n";
             foreach ($uploads as $name => $path) echo "  - " . (in_array($name, $keys) ? "replace [$name] with" : "add [$name]:") . " [$path] (" . number_format(filesize($path)) . " bytes, md5 {$md5s[$name]})\n";
             echo "  - set publication_date " . gmdate("Y-m-d") . " and the Dates entry \"updated\" " . gmdate("Y-m-d") . (isset($options['version']) ? ", version " . $options['version'] : '') . "\n";
+            if (!empty($options['description_filter'])) echo "  - update the description with 'description_filter' (if it needs it)\n";
             if (!empty($options['tool'])) echo "  - add at the bottom of the description: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . "\n";
             echo "  - " . ($publish ? "PUBLISH it (cannot be undone)" : "stop at the draft, for review on Zenodo (not published)") . "\n";
             $this->last_upload_status = 'dry_run';
@@ -905,6 +908,7 @@ class ZenodoTraitBankAPI
         $dates[] = array('start' => gmdate("Y-m-d"), 'end' => gmdate("Y-m-d"), 'type' => 'updated');
         $metadata['dates'] = $dates;
         if (isset($options['version'])) $metadata['version'] = $no_updated['version'] = (string) $options['version'];
+        if (!empty($options['description_filter'])) $metadata['description'] = $no_updated['description'] = (string) call_user_func($options['description_filter'], (string) ($metadata['description'] ?? ''));
         if (!empty($options['tool'])) $metadata['description'] = $no_updated['description'] = self::add_auto_upload_line((string) ($metadata['description'] ?? ''), (string) $options['tool']);
         [$code, $res] = $this->zenodo_api_request('PUT', "$domain/api/deposit/depositions/$draft_id", $token, array('metadata' => $metadata));
         $updated_date = ($code == 200);

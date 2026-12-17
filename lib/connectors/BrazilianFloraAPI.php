@@ -107,7 +107,7 @@ class BrazilianFloraAPI
             case "FRANCES": return "fr";
             default:
                 if(!$lang) {}
-                else exit("\n lang [$lang] no mapping yet.\n");
+                else exit("\nInvestigate: lang [$lang] no mapping yet.\nTerminates abnormally.\n");
         }
         return $lang;
     }
@@ -259,9 +259,11 @@ class BrazilianFloraAPI
             case "NATIVA": return "http://eol.org/schema/terms/NativeRange";
             case "CULTIVADA": return "http://eol.org/schema/terms/IntroducedRange";
             case "NATURALIZADA": return "http://eol.org/schema/terms/IntroducedRange";
+            case "Nativa": return "http://eol.org/schema/terms/NativeRange";
+            case "Exótica": return false;
             default:
                 if(!$establishmentMeans) {}
-                else exit("\n establishmentMeans [$establishmentMeans] no mapping yet.\n");
+                else exit("\n Investigate: establishmentMeans [$establishmentMeans] no mapping yet.\n");
         }
         /*
         NATIVA-> http://eol.org/schema/terms/NativeRange

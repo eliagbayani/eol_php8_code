@@ -382,6 +382,15 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_url_pattern = ($name === self::AMPHIBIAWEB_NAME) ? self::AMPHIBIAWEB_SOURCE_URL : '';
         $this->conv_url_map = array();  // the DwCA's furtherInformationURL => the URL from the pattern (for Traits.tsv's source)
         $this->conv_url_count = array('taxa' => 0, 'traits' => 0, 'not found' => array());
+        // (Dec 18, 2026) TreatmentBank only: referenceID = the article's DOI (or TreatmentB_[md5]), from bibliographicCitation; see TREATMENTBANK_NAME
+        $this->conv_tb = ($name === self::TREATMENTBANK_NAME);
+        $this->conv_tb_refs = array();  // article referenceID => its citation (the first one seen)
+        $this->conv_tb_srcs = array();  // Plazi treatment page => "Treatment for [scientificName] extracted from [bibliographicCitation]"
+        $this->conv_tb_count = array('DOI:' => 0, 'link' => 0, 'hash' => 0, 'differ' => 0, 'no citation' => 0); // trait rows
+        $this->conv_tb_cache = array(); // citation => array(referenceID, how, more than one DOI?): each citation parsed once
+        $this->conv_tb_other = array(); // referenceID => array(another citation text => ''): reported
+        $this->conv_tb_doi_form = array(); // DOI referenceID in lower case => as first found (one ID per DOI, whatever its case)
+        $this->conv_tb_master_dois = $this->conv_tb ? self::conv_tb_read_master_dois() : array();
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
         echo "\nConverting [$dwca]\n      -> [{$this->conv_out_dir}input_files/]\n";
 
@@ -733,6 +742,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $has_contributor = in_array('contributor', $all); // (Nov 27, 2026) no contributor column: kept IDs go to referenceID (see MADE_UP_EOL_URI)
         $all = array_values(array_diff($all, array('contributor')));
         if($has_contributor && !in_array('referenceID', $all)) $all[] = 'referenceID';
+        if($this->conv_tb && !in_array('referenceID', $all)) $all[] = 'referenceID'; // (Dec 18, 2026) TreatmentBank: the article
         $middle = array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST, self::TARGET_COLUMNS));
         if($assoc_meta) { // the target columns right after measurementType
             $pos = array_search('measurementType', $middle);
@@ -803,12 +813,23 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                        " rows; source URLs not from Taxon.tsv (kept as they are): " . number_format(count($nf));
             foreach($nf as $u => $n) $this->conv_debug["Traits.tsv: source URL not from Taxon.tsv, kept as it is (not replaced by the pattern)"]["$u  (rows: $n)"] = '';
         }
+        if($this->conv_tb) { // (Dec 18, 2026)
+            $c = $this->conv_tb_count; $nf = fn($x) => number_format($x);
+            $dois = count(array_filter(array_keys($this->conv_tb_refs), fn($id) => strpos($id, 'TreatmentB_') !== 0));
+            $lines[] = "TreatmentBank referenceID, from bibliographicCitation: the DOI after 'DOI:' " . $nf($c['DOI:']) . " rows; a DOI from a link " . $nf($c['link'])
+                     . " rows; no DOI, TreatmentB_[md5] " . $nf($c['hash']) . " rows; no bibliographicCitation, no referenceID " . $nf($c['no citation']) . " rows"
+                     . "; more than one DOI in the citation " . $nf($c['differ']) . " rows";
+            $lines[] = "TreatmentBank articles: " . $nf(count($this->conv_tb_refs)) . " (DOIs " . $nf($dois) . ", TreatmentB_ " . $nf(count($this->conv_tb_refs) - $dois)
+                     . "); DOIs with more than one citation text (the first kept): " . $nf(count($this->conv_tb_other)) . "; Plazi treatment pages: " . $nf(count($this->conv_tb_srcs));
+            foreach($this->conv_tb_other as $id => $others) $this->conv_debug["TreatmentBank: the same article ID with more than one citation text (Sources.tsv keeps the first)"]["$id -- kept: [{$this->conv_tb_refs[$id]}] also: [" . implode('] [', array_keys($others)) . "]"] = '';
+        }
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         if($has_contributor) self::conv_report_contributors();
         echo "\n";
     }
     private function conv_finish_row($f, $rec, $head)
     {   // (Dec 5, 2026, from conv_write_traits) the last steps of a Traits.tsv row, MoF or association: referenceIDs, sources, contributors; then written
+        if($this->conv_tb) self::conv_tb_finish_row($rec); // (Dec 18, 2026) TreatmentBank: referenceID from bibliographicCitation
         if(isset($rec['referenceID']) && $rec['referenceID'] !== '') {
             $new = self::conv_reference_ids($rec['referenceID']);
             if($new !== $rec['referenceID']) { $this->conv_ref_changed++; $rec['referenceID'] = $new; }
@@ -1059,6 +1080,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $written[$id] = $full;
             }
         }
+        if($this->conv_tb) { // (Dec 18, 2026) TreatmentBank: the Plazi pages, then the articles (see TREATMENTBANK_NAME)
+            foreach(array($this->conv_tb_srcs, $this->conv_tb_refs) as $rows) foreach($rows as $id => $cit) {
+                if(isset($written[$id])) continue;
+                fwrite($f, "$id\t$cit\n"); $written[$id] = $cit;
+            }
+        }
         $people = 0;
         foreach(array_keys($written) as $id) $this->conv_summary[$id] = array(isset($this->conv_ref_used[$id]) ? 'referenceID' : 'source', false); // (Nov 28, 2026)
         // (Dec 1, 2026) the MoF's source values, with the dataset's citation (SOURCE_CITATIONS_FILE): once each; one that is already a reference keeps its
@@ -1071,10 +1098,14 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         foreach($names as $id => $nm) { if(isset($written[$id])) continue; fwrite($f, "$id\t$nm\n"); $people++; $this->conv_summary[$id] = array('contributor', false); } // contributors kept (Nov 27, 2026)
         fclose($f);
-        $src_lines = array("MoF source values: " . number_format(count($this->conv_mof_src)) . " distinct; already a reference (its citation kept): " . number_format($src_as_ref)
-                         . "; in Sources.tsv with the supplied citation: " . number_format($src_rows));
-        if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (" . self::SOURCE_CITATIONS_FILE . ", row [{$this->conv_name}]): " . $this->conv_source_citation;
-        elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: " . self::SOURCE_CITATIONS_FILE . " has no row [{$this->conv_name}] (add one, with the dataset's citation, to add them)";
+        if($this->conv_tb) $src_lines = array("TreatmentBank Sources.tsv rows: Plazi treatment pages (/source), cited \"Treatment for [scientificName] extracted from [bibliographicCitation]\": " . number_format(count($this->conv_tb_srcs))
+                                            . "; articles (/referenceID), cited [bibliographicCitation]: " . number_format(count($this->conv_tb_refs))); // (Dec 18, 2026)
+        else {
+            $src_lines = array("MoF source values: " . number_format(count($this->conv_mof_src)) . " distinct; already a reference (its citation kept): " . number_format($src_as_ref)
+                             . "; in Sources.tsv with the supplied citation: " . number_format($src_rows));
+            if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (" . self::SOURCE_CITATIONS_FILE . ", row [{$this->conv_name}]): " . $this->conv_source_citation;
+            elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: " . self::SOURCE_CITATIONS_FILE . " has no row [{$this->conv_name}] (add one, with the dataset's citation, to add them)";
+        }
         foreach($src_lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         $missing = array_diff_key($this->conv_ref_used, $written);
         foreach(array_keys($missing) as $id) $this->conv_debug["Sources.tsv: referenceID used in Traits.tsv but not in the reference table"][$id] = '';
@@ -1095,13 +1126,15 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             }
             fclose($h);
         }
-        $lines = array("Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": MoF source values with the supplied citation " . number_format($src_rows) . "; references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
+        $lines = array($this->conv_tb ? "Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": Plazi treatment pages " . number_format(count($this->conv_tb_srcs)) // (Dec 18, 2026) TreatmentBank
+                                      . "; articles " . number_format(count($this->conv_tb_refs)) . "; contributors kept, with their name: " . number_format($people)
+                                    : "Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": MoF source values with the supplied citation " . number_format($src_rows) . "; references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
                            . "; contributors kept, with their name: " . number_format($people),
                        $shared_file ? "References already in the master sources.tsv: " . number_format($in_shared) . " (same citation: " . number_format($in_shared - $differs) . ", different: " . number_format($differs) . "); new: " . number_format(count($written) - $in_shared)
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared");
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         echo "\n";
-        if(!$meta && $this->conv_ref_used) echo "\nWARNING: the DwCA has no reference table: Sources.tsv has no references.\n";
+        if(!$meta && $this->conv_ref_used && !$this->conv_tb) echo "\nWARNING: the DwCA has no reference table: Sources.tsv has no references.\n"; // (Dec 18, 2026) not TreatmentBank: its references come from bibliographicCitation
     }
     private function conv_write_new_to_master($sources_file, $out_file, $report_file)
     {   // (Dec 1, 2026) the Sources.tsv rows not in the master sources.tsv (the same test as Table 1's "new, to be added to master"), in Sources.tsv's
@@ -1147,6 +1180,68 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
        that taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. */
     const AMPHIBIAWEB_NAME       = '13318109_AmphibiaWeb'; // the convert's [name] (output folder 13318109_AmphibiaWeb_TraitBank)
     const AMPHIBIAWEB_SOURCE_URL = 'https://amphibiaweb.org/species/{taxonID}';
+    /* (Dec 18, 2026) TreatmentBank only, no other dataset: each trait's source stays its Plazi treatment page; its referenceID is the article
+       the treatment is in, taken from its bibliographicCitation:
+         - the DOI after "DOI:" (most rows); else the first DOI anywhere in it, e.g. in a link (http://dx.doi.org/10..., https://doi.org/10...,
+           http://www.bioone.org/doi/abs/10..., or "URL: 10..."). When "DOI:" and a link give different DOIs, "DOI:" wins (reported).
+           Cleaned: trailing . ) ] and a trailing /pdf, /epdf, /full, /abstract, /html or .full removed; one ending in "/" is broken and skipped.
+           -> https://doi.org/[DOI], in the master sources.tsv's case when the master has it in another case (so it matches)
+         - no DOI: TreatmentB_[md5 of the citation] (the article probably has no DOI)
+       Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
+       [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation stays in Traits.tsv. */
+    const TREATMENTBANK_NAME = 'TreatmentBank'; // the convert's [name] (from TreatmentBank_TraitBank_1_0.tar.gz; output folder TreatmentBank_TraitBank)
+    private function conv_tb_finish_row(&$rec)
+    {   // (Dec 18, 2026) a TreatmentBank trait row: its referenceID (the article, from bibliographicCitation), and its Plazi page's citation
+        $cit = trim(preg_replace('/\s+/', ' ', (string) @$rec['bibliographicCitation']));
+        if($cit === '') { $this->conv_tb_count['no citation']++; return; }
+        if(!isset($this->conv_tb_cache[$cit])) $this->conv_tb_cache[$cit] = self::conv_tb_reference_id($cit); // array(id, how, more than one DOI?)
+        list($id, $how, $more) = $this->conv_tb_cache[$cit];
+        $this->conv_tb_count[$how]++;
+        if($more) $this->conv_tb_count['differ']++;
+        if(!isset($this->conv_tb_refs[$id])) $this->conv_tb_refs[$id] = $cit;
+        elseif($this->conv_tb_refs[$id] !== $cit) $this->conv_tb_other[$id][$cit] = ''; // the same DOI with another citation text: the first is kept
+        $rec['referenceID'] = self::conv_merge_values((string) @$rec['referenceID'], array($id));
+        foreach(explode('|', (string) @$rec['source']) as $s) {
+            if(($s = trim($s)) !== '' && !isset($this->conv_tb_srcs[$s])) $this->conv_tb_srcs[$s] = "Treatment for " . trim((string) @$rec['scientificName']) . " extracted from $cit";
+        }
+    }
+    private function conv_tb_reference_id($citation)
+    {   // (Dec 18, 2026) a TreatmentBank bibliographicCitation (normalised) -> array(referenceID, how: 'DOI:', 'link' or 'hash', more than one DOI in it?)
+        $clean = function($d) {
+            $d = preg_replace('/[.)\]]+$/', '', $d);
+            $d = preg_replace('/(\/(pdf|epdf|full|abstract|html)|\.full)$/i', '', $d);
+            return (substr($d, -1) === '/' || !preg_match('/^10\.\d{4,9}\/\S*[0-9A-Za-z]/', $d)) ? '' : $d; // broken: ends in "/", or no suffix
+        };
+        $doi = ''; $how = 'hash';
+        if(preg_match_all('/DOI:\s*(10\.\d{4,9}\/[^\s,;|]+)/i', $citation, $m)) foreach($m[1] as $d) if(($d = $clean($d)) !== '') { $doi = $d; $how = 'DOI:'; break; }
+        $all = array();
+        if(preg_match_all('/10\.\d{4,9}\/[^\s,;|]+/', $citation, $m)) foreach($m[0] as $d) if(($d = $clean($d)) !== '') $all[strtolower($d)] = $d;
+        if($doi === '' && $all) { $doi = reset($all); $how = 'link'; }
+        if($doi === '') return array('TreatmentB_' . md5($citation), 'hash', false);
+        unset($all[strtolower($doi)]);
+        if($all) $this->conv_debug["TreatmentBank: bibliographicCitation with more than one DOI (used: the one after 'DOI:', else the first)"]["used $doi; also " . implode(', ', $all) . " -- $citation"] = '';
+        $id = "https://doi.org/$doi";
+        $master = $this->conv_tb_master_dois[strtolower($id)] ?? null;
+        if($master !== null && $master !== $id) { $this->conv_debug["TreatmentBank: DOI written as in the master sources.tsv (other case)"]["$id -> $master"] = ''; $id = $master; }
+        elseif($master === null) { // the same DOI in another case in an earlier citation: written as it was first
+            $first = $this->conv_tb_doi_form[strtolower($id)] ?? null;
+            if($first === null) $this->conv_tb_doi_form[strtolower($id)] = $id;
+            elseif($first !== $id) { $this->conv_debug["TreatmentBank: DOI written as it was first found (other case)"]["$id -> $first"] = ''; $id = $first; }
+        }
+        return array($id, $how, (bool) $all);
+    }
+    private function conv_tb_read_master_dois()
+    {   // (Dec 18, 2026) the master sources.tsv's DOI identifiers: lower case => as written there
+        $out = array();
+        $file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
+        if(!$file || !($h = fopen($file, 'r'))) return $out;
+        while(($row = fgets($h)) !== false) {
+            $id = trim((string) explode("\t", $row, 2)[0]);
+            if(stripos($id, 'https://doi.org/') === 0) $out[strtolower($id)] = $id;
+        }
+        fclose($h);
+        return $out;
+    }
     const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv'; // (Dec 1, 2026) in git; columns: name, source_citation
     private function conv_lookup_source_citation($name)
     {   // (Dec 1, 2026) this dataset's citation for its MoF source values: the row whose "name" is the convert's [name] (the output folder's

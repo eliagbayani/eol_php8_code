@@ -64,6 +64,10 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       (e.g. https://amphibiaweb.org/species/1822), not the DwCA's furtherInformationURL (e.g. http://amphibiaweb.org/cgi/amphib_query?
       where-genus=Vitreorana&where-species=parvula&account=amphibiaweb); Traits.tsv's source values that are a taxon's furtherInformationURL get that
       taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. See LegacyDwCAMaintenanceAPI::AMPHIBIAWEB_SOURCE_URL.
+    - (Dec 18, 2026) TreatmentBank only (no other dataset): each trait's referenceID is its article, from bibliographicCitation: https://doi.org/[DOI]
+      (the DOI after "DOI:", else one in a link), or TreatmentB_[md5 of the citation] when it has no DOI; source stays the Plazi treatment page.
+      Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]", and each article, cited
+      [bibliographicCitation]. See LegacyDwCAMaintenanceAPI::TREATMENTBANK_NAME.
     - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
       as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master_[date].tsv, or without "concept_id", the word before the
       first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv.

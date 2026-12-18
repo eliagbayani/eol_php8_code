@@ -745,6 +745,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $all = array_values(array_diff($all, array('contributor')));
         if($has_contributor && !in_array('referenceID', $all)) $all[] = 'referenceID';
         if($this->conv_tb && !in_array('referenceID', $all)) $all[] = 'referenceID'; // (Dec 18, 2026) TreatmentBank: the article
+        if($this->conv_tb) $all = array_values(array_diff($all, array('bibliographicCitation'))); // (Dec 18, 2026) TreatmentBank: not written; still read for referenceID and Sources.tsv
         $middle = array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST, self::TARGET_COLUMNS));
         if($assoc_meta) { // the target columns right after measurementType
             $pos = array_search('measurementType', $middle);
@@ -1195,7 +1196,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
            An old-style (SICI) DOI keeps its ";2", e.g. 10.3161/1733-5329(2007)9[13:ANSOHC]2.0.CO;2.
          - no DOI: TreatmentB_[md5 of the citation] (the article probably has no DOI)
        Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
-       [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation stays in Traits.tsv.
+       [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation is used for
+       these, then left out of Traits.tsv (Dec 18, 2026): its text is in Sources.tsv (other datasets keep it: it's their only citation text).
        A DOI found with more than one citation text is checked with CrossRef/DataCite first (cached): see conv_tb_check_shared_dois(). */
     const TREATMENTBANK_NAME = 'TreatmentBank'; // the convert's [name] (from TreatmentBank_TraitBank_1_0.tar.gz; output folder TreatmentBank_TraitBank)
     private function conv_tb_finish_row(&$rec)

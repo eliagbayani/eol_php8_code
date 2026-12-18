@@ -298,6 +298,8 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         // /* here is we assign things == dito pala
         $rec['source_taxonID'] = self::get_source_taxonID($rec['taxonRemarks']);
         $rec['taxonID'] = $rec['source_taxonID']; //overwrite
+        // (Dec 19, 2026) a taxonKey with several IDs is 'man' even if the Data Managers forgot to say so (see ConvertNewModel_2DwCA::pipe_taxonKey_is_man())
+        if(@$rec['taxonMap'] !== 'man' && strpos((string) @$rec['old_taxonKey'], '|') !== false) $rec['taxonMap'] = 'man';
         if(@$rec['taxonMap'] == 'man') { // (Dec 12, 2026) the Data Managers' taxonKey, exactly as given in taxon.tsv (old_taxonKey), whatever its value; 'man' is kept
             $rec['taxonKey'] = isset($rec['old_taxonKey']) ? $rec['old_taxonKey'] : (string) @$rec['EOLid'];
             // several IDs: written like the others, e.g. '2719049|2719054|2719053|' -> '2719049|2719054|2719053' (no empty or padded pieces)

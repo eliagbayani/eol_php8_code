@@ -415,6 +415,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
     private function write_taxon_ext()
     {
         foreach($this->taxon as $key => $rek) {
+            $rek = self::pipe_taxonKey_is_man($rek); // (Dec 19, 2026) several IDs in taxonKey -> taxonMap 'man'
             $t = new \eol_schema\Taxon();
             $fields = array_keys($rek);
             foreach($fields as $field) {
@@ -440,6 +441,21 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             // $t->kingdom = '';
             $this->archive_builder->write_object_to_file($t);
         }
+    }
+    private function pipe_taxonKey_is_man($rek)
+    {   /* (Dec 19, 2026) a taxonKey with several IDs (pipe-separated, e.g. '47127905|5604672|38798') was set by hand by the Data Managers, so its
+           taxonMap is 'man' even when they forgot to write it (the user, Dec 19, 2026). Then it is never matched (DwCA_MatchTaxa2DH) and
+           generate_TB_files writes it as given (from old_taxonKey). The key is taxon.tsv's (old_taxonKey), or traits.tsv's when that one replaced
+           it (compile_taxon_info_from_traits_file); then old_taxonKey becomes that key, so it is the one written. Counted, and listed in the run log. */
+        $key = trim((string) @$rek['taxonKey']); $old = trim((string) @$rek['old_taxonKey']);
+        if(strpos($key, '|') === false && strpos($old, '|') === false) return $rek;
+        if((string) @$rek['taxonMap'] === 'man') { @$this->debug['counts']['taxonKey with several IDs: taxonMap already man']++; return $rek; }
+        $was = (string) @$rek['taxonMap'];
+        $rek['taxonMap'] = 'man';
+        if(strpos($old, '|') === false) $rek['old_taxonKey'] = $key; // only traits.tsv's key has several IDs: that is the one kept
+        $n = @++$this->debug['counts']['taxonKey with several IDs: taxonMap set to man (it was blank or another value)'];
+        if($n <= 20) echo "\ntaxonMap set to 'man' (taxonKey with several IDs): taxonID [" . @$rek['taxonID'] . "] taxonKey [" . $rek['old_taxonKey'] . "] taxonMap was [" . $was . "]";
+        return $rek;
     }
     private function initialize_references_info()
     {

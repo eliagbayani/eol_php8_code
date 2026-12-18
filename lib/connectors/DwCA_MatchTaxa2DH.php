@@ -321,6 +321,9 @@ class DwCA_MatchTaxa2DH extends DwCA_MatchTaxa2DH_Functions
                 if($this->params['resource_type'] == 'legacy_dwca') $rec['EOLid'] = '';
                 elseif($this->params['resource_type'] == 'TB_dwca') {
                     $rec['taxonMap'] = @$rec['taxonMap'];
+                    // (Dec 19, 2026) a taxonKey with several IDs is 'man' even if the Data Managers forgot to say so. convert_new_model sets it
+                    // (ConvertNewModel_2DwCA::pipe_taxonKey_is_man()); this is for a DwCA converted before that.
+                    if($rec['taxonMap'] !== 'man' && strpos((string) @$rec['old_taxonKey'], '|') !== false) $rec['taxonMap'] = 'man';
                     /* (Dec 12, 2026) taxonMap 'man': the Data Managers set the taxonKey by hand. It is never matched or overwritten, whatever its value:
                        a number, several (e.g. '47127905|5604672|38798'), a word (e.g. 'unmapped') or blank. Before, a 'man' row whose taxonKey wasn't
                        a single number lost its 'man' and was matched like any other row (50 Kubitzki rows got an 'auto' taxonKey instead of theirs).

@@ -41,6 +41,8 @@ Rules:
         even if the child qualified the parent.
   4. Association with an unknown associationType
      => only this association is dropped. MoF and other associations are included.
+     (Dec 19, 2026) Except for the datasets in KEEP_UNDEFINED_ATYPE (GloBI): the association is kept, with its occurrences, and reported
+     in the warning-rows report and its summary instead ("...; kept, not deleted (rule for this dataset: GloBI)").
   5. Any row whose parent/ancestor measurement is dropped is dropped too.
   6. Every orphaned occurrence is dropped: one that no included MoF row and no included association uses (as occurrenceID or
      targetOccurrenceID). This covers occurrences that lost all their records here, and occurrences that were already
@@ -116,7 +118,9 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   Undefined mType of a context/child row              - (rules 2-3)
   (Dec 7, 2026) A value term as mType ("mType is an EOL value term, not a measurement term"; "mType of a context/child row is an EOL value term,
   not a measurement or metadata term") is no longer deleted: the row is kept, with a warning (see below)
-  Undefined aType                                     - association types not in the terms list (rule 4)
+  Undefined aType                                     - association types not in the terms list as association terms (rule 4). (Dec 18, 2026) in the
+                                                        deleted-rows report, each reason says why: "(not in the terms list)" or "(in the terms list as a
+                                                        measurement term, not as an association term)"; so do Undefined mType and mValue
   Orphaned occurrences in the source (deleted)        - count (rule 6)
   Blanked [extension].[field] (URI not in the terms list) - each blanked URI with its number of records (rule 7)
   Kept [extension].[field] (in the terms list, but not as a value term) - (Dec 14, 2026) each such URI, its type(s) and number of records (rule 7)
@@ -130,6 +134,10 @@ Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyze
   associationID, occurrenceID, measurementType or associationType, measurementValue or targetOccurrenceID, parentMeasurementID, reason.
   (Dec 8, 2026) Each run first removes the resource's earlier deleted_rows and warning_rows files (any date), so none is left out of date.
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
+  (Dec 18, 2026) And its summary: resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_summary_[date].tsv, one row per distinct
+  measurementType (MoF) or associationType (association) and reason: table, the type, its name and type(s) in the terms list, reason, rows;
+  most rows first. Not written when no row is deleted (and its older dated files are deleted). See write_rows_summary().
+  (Dec 19, 2026) The warning-rows report gets one too, the same way: [resource_id]_analyzed_warning_rows_summary_[date].tsv (warning, not reason).
 Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (every run, like the deleted rows), same columns
   with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
   (Dec 5, 2026, associations spec E) a measurementType that is an `association` term with a `value` term in measurementValue, e.g. "have host: vertebrates":
@@ -161,6 +169,13 @@ class AnalyzeMoF_API
     // (Dec 11, 2026) the warning-rows report also lists every blanked value (MoF, association and occurrence rows), so the columns name both kinds of row, like DELETED_ROWS_COLUMNS
     const WARNING_ROWS_COLUMNS = array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'warning');
     const REFERENCES_DOI_COLUMNS = array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference');
+    // (Dec 18, 2026) the deleted-rows summary, see write_rows_summary(); (Dec 19, 2026) and the warning-rows summary
+    const DELETED_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', 'name in the terms list', 'in the terms list as', 'reason', 'rows');
+    const WARNING_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', 'name in the terms list', 'in the terms list as', 'warning', 'rows');
+    // (Dec 19, 2026) rule 4 exception: the datasets (base resource_id => name) whose associations with an undefined associationType are kept, not
+    // deleted, and reported in the warning-rows report and its summary. GloBI: its 595 such rows (Dec 18, 2026) are kept for the DMs to recode.
+    const KEEP_UNDEFINED_ATYPE = array('globi_assoc' => 'GloBI');
+    const KEPT_ATYPE_KEY = 'Undefined aType, rows kept (rule for this dataset)'; // its debug-report section
 
     function __construct($archive_builder, $resource_id, $archive_path, $frs_options = array(), $options = array())
     {
@@ -180,6 +195,14 @@ class AnalyzeMoF_API
         $this->neo4j_analyzed_folder = $temp;
         echo "\nneo4j_analyzed folder: [$temp]\n";
         $this->modulo = 20000; // progress echo every [modulo] rows; a table of a million rows or more uses 100,000 (see progress_modulo())
+        $this->keep_undefined_aType = (string) @self::KEEP_UNDEFINED_ATYPE[self::resource_base($resource_id)]; // (Dec 19, 2026) e.g. 'GloBI', or ''
+        if($this->keep_undefined_aType !== '') echo "\nRule 4 exception ({$this->keep_undefined_aType}): associations with an undefined associationType are kept, and reported as warnings\n";
+    }
+    public static function resource_base($resource_id)
+    {   // (Dec 19, 2026) e.g. globi_assoc-with-hC_neo4j_1_eolID_analyzed -> globi_assoc; 23072529_Algae_finale -> 23072529_Algae (as analyzed_folder())
+        $base = preg_replace('/_analyzed$/', '', (string) $resource_id);
+        foreach(array('/_finale$/', '/-with-hC_neo4j_1_eolID$/', '/_taxaFixed$/') as $re) $base = preg_replace($re, '', $base);
+        return $base;
     }
     // (Dec 7, 2026) legacy DwCAs whose Jenkins TARGET (and so the convert's TB_files_from_DwCA/{name}_TraitBank folder) is not the resource_id's base name
     const LEGACY_FOLDER_NAMES = array('globi_assoc' => 'GloBI', 'fishbase' => 'FishBase', 'wikipedia_en_traits' => 'Wikipedia', 'TreatmentBank_final' => 'TreatmentBank',
@@ -192,8 +215,7 @@ class AnalyzeMoF_API
         //   legacy_dwca: WoRMS-with-hC_neo4j_1_eolID         -> TB_files_from_DwCA/WoRMS_TraitBank/neo4j_analyzed
         //                globi_assoc-with-hC_neo4j_1_eolID   -> TB_files_from_DwCA/GloBI_TraitBank/neo4j_analyzed (LEGACY_FOLDER_NAMES)
         $root = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/');
-        $base = preg_replace('/_analyzed$/', '', (string) $resource_id);
-        foreach(array('/_finale$/', '/-with-hC_neo4j_1_eolID$/', '/_taxaFixed$/') as $re) $base = preg_replace($re, '', $base);
+        $base = self::resource_base($resource_id);
         if(is_dir("$root/TB_files/{$base}_TraitBank") || is_dir("$root/TB_files/$base")) return "$root/TB_files/{$base}_TraitBank/neo4j_analyzed";
         $name = @self::LEGACY_FOLDER_NAMES[$base] ?: $base;
         return "$root/TB_files_from_DwCA/{$name}_TraitBank/neo4j_analyzed";
@@ -314,7 +336,9 @@ class AnalyzeMoF_API
         echo "\nOrphaned occurrences deleted - already orphaned in the source: [".$this->orphans['already orphaned in the source']."]\n";
         if($n = $this->orphans['already orphaned in the source']) $this->debug['Orphaned occurrences in the source (deleted)']["count: $n"] = '';
         // (Nov 30, 2026) the terms that deleted rows, each with its number of rows (was the term only), and the deleted-rows file
-        foreach($this->problem_rows as $debug_key => $uris) { arsort($uris); foreach($uris as $uri => $rows) $this->debug[$debug_key]["$uri  (rows: " . number_format($rows) . ")"] = ''; }
+        // (Dec 18, 2026) with why each is undefined, e.g. "...RO_0002303  (rows: 555; in the terms list as a measurement term, not as an association term)"
+        foreach($this->problem_rows as $debug_key => $uris) { arsort($uris); foreach($uris as $uri => $rows) $this->debug[$debug_key]["$uri  (rows: " . number_format($rows)
+            . (isset(self::UNDEFINED_EXPECTED[$debug_key]) ? '; ' . self::undefined_why($debug_key, $uri) : '') . ")"] = ''; }
         if($this->deleted_fh) {
             fclose($this->deleted_fh); $this->deleted_fh = null;
             $n = array_sum($this->deleted_counts); arsort($this->deleted_counts);
@@ -352,6 +376,8 @@ class AnalyzeMoF_API
 
         // */
         self::write_row_report_headers();
+        foreach(array('deleted_rows', 'warning_rows') as $kind) // (Dec 18, 2026) the deleted-rows summary; (Dec 19, 2026) and the warning-rows summary
+            self::write_rows_summary($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_{$kind}_" . date("Y-m-d") . ".tsv");
         // (Dec 10, 2026) always written, starting with when this run was
         Functions::start_print_debug($this->debug, $this->resource_id, $this->neo4j_analyzed_folder,
             array("Dataset: {$this->resource_id}", "Result: " . number_format(array_sum((array) $this->deleted_counts)) . " rows deleted, "
@@ -571,7 +597,7 @@ class AnalyzeMoF_API
     private function remove_old_row_reports()
     {   // (Dec 8, 2026) remove this resource's earlier deleted-rows and warning-rows files, of any date, so an older one can't describe rows
         // this run kept. (Dec 10, 2026) each run then writes both again, always, see write_row_report_headers(); so do the debug and references_DOI reports.
-        foreach(array('deleted_rows', 'warning_rows') as $kind) {
+        foreach(array('deleted_rows', 'deleted_rows_summary', 'warning_rows', 'warning_rows_summary') as $kind) { // (Dec 18-19, 2026) + their summaries
             foreach((array) glob($this->neo4j_analyzed_folder . "/" . $this->resource_id . "_{$kind}_*.tsv") as $f) {
                 if(!preg_match('/_' . $kind . '_\d{4}-\d{2}-\d{2}\.tsv$/', $f)) continue;
                 if(unlink($f)) echo "\nRemoved the earlier report: [$f]";
@@ -584,12 +610,12 @@ class AnalyzeMoF_API
         if($class == 'mof') {
             $oID = @$rec['occurrenceID'];
             if($oID && $this->occ_exists !== false && !isset($this->occ_exists[$oID])) $why = array('occurrence not in the occurrence table (rule 8)');
-            elseif($p = self::mof_problems($rec)) { $why = array(); foreach($p as $k => $uri) $why[] = "$k: $uri"; }
+            elseif($p = self::mof_problems($rec)) { $why = array(); foreach($p as $k => $uri) $why[] = self::why_undefined($k, $uri); }
             else $why = array('its parent or ancestor measurement was deleted');
             $row = array('MoF', @$rec['measurementID'], $oID, @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID']);
         }
         else {
-            $why = array('Undefined aType: ' . @$rec['associationType']);
+            $why = array(self::why_undefined('Undefined aType', (string) @$rec['associationType']));
             $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '');
         }
         $why = implode('; ', $why);
@@ -629,6 +655,88 @@ class AnalyzeMoF_API
         $why = implode('; ', $why);
         @$this->warning_counts[$why]++;
         self::write_warning_row(array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why));
+    }
+    public function write_rows_summary($deleted_file)
+    {   /* (Dec 19, 2026) a warning-rows report too (was write_deleted_rows_summary()): [..]_warning_rows_[date].tsv -> [..]_warning_rows_summary_[date].tsv,
+           with its "warning" column; a row with no type (e.g. a blanked occurrence value) has no name and no "in the terms list as".
+           (Dec 18, 2026) the deleted-rows report summed up: one row per distinct measurementType (MoF) or associationType (association) and
+           reason, with the type's name and type(s) in the terms list and its number of rows; by table, most rows first. E.g. for GloBI:
+             association  http://purl.obolibrary.org/obo/RO_0002303  habitat  measurement  Undefined aType: http://purl.obolibrary.org/obo/RO_0002303  555
+           -> the deleted-rows report's name with "_deleted_rows_summary_" (same folder, same date). Read from the report itself, so it can also
+           be made for an existing report: new AnalyzeMoF_API(false, [resource_id]_analyzed, '') -> write_rows_summary([its file]).
+           No deleted row: no file, and the summary's older dated files are deleted. Returns true when written. */
+        if(!preg_match('/_(deleted|warning)_rows_(\d{4}-\d\d-\d\d\.tsv)$/', $deleted_file, $km)) return false;
+        $warn = ($km[1] == 'warning'); $col = $warn ? 'warning' : 'reason';
+        $summary = substr($deleted_file, 0, -strlen($km[0])) . "_{$km[1]}_rows_summary_{$km[2]}";
+        $groups = array(); $total = 0;
+        if(is_file($deleted_file) && ($fh = fopen($deleted_file, 'r'))) {
+            $cols = null;
+            while(($line = fgets($fh)) !== false) {
+                $line = rtrim($line, "\r\n");
+                if($line === '' || substr($line, 0, 2) == '# ') continue; // the report's header lines
+                $f = explode("\t", $line);
+                if($cols === null) { $cols = array_flip($f); continue; } // its column row (DELETED_ROWS_COLUMNS or WARNING_ROWS_COLUMNS)
+                $key = implode("\t", array((string) @$f[$cols['table']], (string) @$f[$cols['measurementType or associationType']], (string) @$f[$cols[$col]]));
+                $groups[$key] = ($groups[$key] ?? 0) + 1; $total++;
+            }
+            fclose($fh);
+        }
+        if(!$groups) { Functions::remove_dated_reports($summary, 'nothing to report in this run'); return false; }
+        if(!isset($this->eol_term_names)) self::initial(); // made for an existing report: the terms list isn't loaded yet
+        // a report from before Dec 18, 2026 has "Undefined aType: [URI]" etc.: its reason is said the new way (why_undefined()), against today's terms list
+        $up = array();
+        foreach($groups as $key => $rows) {
+            list($table, $type, $why) = explode("\t", $key, 3);
+            $parts = array();
+            foreach(explode('; ', $why) as $w) $parts[] = preg_match('/^(Undefined [^:(]+): (\S+)$/', $w, $m) && isset(self::UNDEFINED_EXPECTED[$m[1]]) ? self::why_undefined($m[1], $m[2]) : $w;
+            $k = "$table\t$type\t" . implode('; ', $parts);
+            $up[$k] = ($up[$k] ?? 0) + $rows;
+        }
+        $groups = $up;
+        uksort($groups, function($a, $b) use ($groups) {
+            $ta = explode("\t", $a)[0]; $tb = explode("\t", $b)[0];
+            return $ta !== $tb ? strcmp($ta, $tb) : ($groups[$b] <=> $groups[$a] ?: strcmp($a, $b));
+        });
+        if(!($out = fopen($summary, 'w'))) { echo "\nWARNING: cannot write [$summary]\n"; return false; }
+        $columns = $warn ? self::WARNING_SUMMARY_COLUMNS : self::DELETED_SUMMARY_COLUMNS;
+        fwrite($out, implode("\t", $columns) . "\n");
+        foreach($groups as $key => $rows) {
+            list($table, $type, $why) = explode("\t", $key, 3);
+            $as = $type === '' ? '' : self::term_type_list($type);
+            fwrite($out, implode("\t", array($table, $type, (string) @$this->eol_term_names[$type], $type === '' ? '' : ($as !== '' ? $as : 'not in the terms list'), $why, $rows)) . "\n");
+        }
+        fclose($out);
+        $ok = Functions::prepend_report_header($summary, array("Dataset: {$this->resource_id}",
+            "Result: " . number_format($total) . ($warn ? " rows kept with a warning" : " rows deleted") . ", summed up in " . number_format(count($groups)) . " rows (one per type and $col)",
+            ($warn ? "Every row kept with a warning: " : "Every deleted row: ") . basename($deleted_file)), $columns);
+        if($ok) echo "\n" . ($warn ? "Rows kept with a warning" : "Deleted rows") . " by type and $col: [$summary]\n";
+        return $ok;
+    }
+    // (Dec 18, 2026) what an "Undefined ..." term should have been, for its reason (why_undefined())
+    const UNDEFINED_EXPECTED = array('Undefined aType' => 'an association term', self::KEPT_ATYPE_KEY => 'an association term', 'Undefined mValue' => 'a value or measurement term',
+        'Undefined mType' => 'a measurement or value term', 'Undefined mType of a context/child row' => 'a measurement, metadata or value term');
+    private function why_undefined($key, $uri)
+    {   /* (Dec 18, 2026) a deleted row's reason says why the term is undefined: it isn't in the terms list at all, or it is there as another type.
+             Undefined aType (not in the terms list): http://purl.obolibrary.org/obo/RO_0002555
+             Undefined aType (in the terms list as a measurement term, not as an association term): http://purl.obolibrary.org/obo/RO_0002303
+           Was "$key: $uri". Other reasons (e.g. "mType is an EOL association term, but ...") stay "$key: $uri". */
+        if(!isset(self::UNDEFINED_EXPECTED[$key])) return "$key: $uri";
+        return "$key (" . self::undefined_why($key, $uri) . "): $uri";
+    }
+    private function undefined_why($key, $uri)
+    {   // (Dec 18, 2026) "not in the terms list", or e.g. "in the terms list as a measurement term, not as an association term"
+        $as = self::term_type_list($uri);
+        if($as === '') return 'not in the terms list';
+        $t = str_replace(', ', '/', $as);
+        return 'in the terms list as ' . ($as === 'another type' ? 'another type' : (preg_match('/^[aeiou]/', $t) ? 'an ' : 'a ') . "$t term") . ', not as ' . self::UNDEFINED_EXPECTED[$key];
+    }
+    private function term_type_list($uri)
+    {   // (Dec 18, 2026) every type the terms list has $uri as (measurement, association, metadata, value); '' if it isn't in the terms list
+        $t = array();
+        foreach(array('measurement' => 'eol_term_measurements', 'association' => 'eol_term_associations', 'metadata' => 'eol_term_metadata', 'value' => 'eol_term_values') as $k => $v)
+            if(isset($this->{$v}[$uri])) $t[] = $k;
+        if(!$t && isset($this->eol_term_names[$uri])) $t[] = 'another type';
+        return implode(', ', $t);
     }
     private function term_types($uri)
     {   // (Dec 14, 2026) the terms list's type(s) of a URI, other than value, e.g. "metadata"; '' if the URI isn't in the terms list
@@ -670,7 +778,13 @@ class AnalyzeMoF_API
         fwrite($this->warning_fh, implode("\t", array_map($clean, $row)) . "\n");
     }
     private function assoc_kept($rec)
-    {   return !self::is_undefined_aType(@$rec['associationType']); } // rule 4
+    {   return $this->keep_undefined_aType !== '' || !self::is_undefined_aType(@$rec['associationType']); } // rule 4 (Dec 19, 2026: all kept for KEEP_UNDEFINED_ATYPE)
+    private function log_kept_undefined_aType($rec)
+    {   // (Dec 19, 2026) rule 4 exception (KEEP_UNDEFINED_ATYPE): the association is kept, and goes in the warning-rows report with the reason it would have been deleted for
+        $why = self::why_undefined('Undefined aType', (string) @$rec['associationType']) . "; kept, not deleted (rule for this dataset: {$this->keep_undefined_aType})";
+        @$this->warning_counts[$why]++;
+        self::write_warning_row(array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why));
+    }
     private function add_used_refs($rec, &$set)
     {   // the reference IDs a row uses: its referenceID and source (the whole source too, e.g. a URL with a '|' in it)
         foreach(array('referenceID', 'source') as $f) {
@@ -768,7 +882,10 @@ class AnalyzeMoF_API
                         [contributor] =>
                     )*/
                     $aType = @$rec['associationType'];
-                    if(self::is_undefined_aType(@$rec['associationType'])) {
+                    if(self::is_undefined_aType(@$rec['associationType']) && $this->keep_undefined_aType !== '') { // (Dec 19, 2026) rule 4 exception: kept, its occurrences too
+                        @$this->problem_rows[self::KEPT_ATYPE_KEY][$rec['associationType']]++;
+                    }
+                    elseif(self::is_undefined_aType(@$rec['associationType'])) {
                         @$this->problem_rows['Undefined aType'][$rec['associationType']]++; // (Nov 30, 2026) rows per term
                         // flag its occurrences; they are deleted in the 2nd pass only if no kept MoF or kept association uses them
                         if($oID = @$rec['occurrenceID']) $this->flag_oID[$oID] = '';
@@ -819,6 +936,7 @@ class AnalyzeMoF_API
                 if($class == "association") {
                     // Skip only the association that has the undefined associationType.
                     if(!self::assoc_kept($rec)) { self::log_deleted_row('association', $rec); continue; } // (Nov 30, 2026)
+                    if($this->keep_undefined_aType !== '' && self::is_undefined_aType(@$rec['associationType'])) self::log_kept_undefined_aType($rec); // (Dec 19, 2026)
                     // Association is kept: its occurrences must be kept too.
                     if($oID) $this->used_oID[$oID] = '';
                     if($tID = @$rec['targetOccurrenceID']) $this->used_oID[$tID] = '';

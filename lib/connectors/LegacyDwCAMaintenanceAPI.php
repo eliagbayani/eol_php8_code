@@ -387,10 +387,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_tb_refs = array();  // article referenceID => its citation (the first one seen)
         $this->conv_tb_srcs = array();  // Plazi treatment page => "Treatment for [scientificName] extracted from [bibliographicCitation]"
         $this->conv_tb_count = array('DOI:' => 0, 'link' => 0, 'hash' => 0, 'crossref' => 0, 'crossref hash' => 0, 'differ' => 0, 'no citation' => 0); // trait rows
-        $this->conv_tb_check = array('DOIs' => 0, 'cut' => 0, 'citations' => 0, 'this DOI' => 0, 'own DOI' => 0, 'no DOI' => 0, 'not checked' => 0); // conv_tb_check_shared_dois()
+        $this->conv_tb_check = array('DOIs' => 0, 'cut' => 0, 'citations' => 0, 'master' => 0, 'this DOI' => 0, 'own DOI' => 0, 'no DOI' => 0, 'unregistered' => 0, 'not checked' => 0); // conv_tb_check_shared_dois()
         $this->conv_tb_cache = array(); // citation => array(referenceID, how, more than one DOI?): each citation parsed once
         $this->conv_tb_other = array(); // referenceID => array(another citation text => ''): reported
         $this->conv_tb_doi_form = array(); // DOI referenceID in lower case => as first found (one ID per DOI, whatever its case)
+        $this->conv_tb_master_cits = array(); // DOI referenceID in lower case => the master's citation (filled by conv_tb_read_master_dois())
         $this->conv_tb_master_dois = $this->conv_tb ? self::conv_tb_read_master_dois() : array();
         $this->conv_contrib = array('kept' => array(), 'excluded' => array(), 'values' => 0); // contributor IDs: kept (id => rows) or excluded (kind => id => rows)
         echo "\nConverting [$dwca]\n      -> [{$this->conv_out_dir}input_files/]\n";
@@ -826,8 +827,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $lines[] = "TreatmentBank articles: " . $nf(count($this->conv_tb_refs)) . " (DOIs " . $nf($dois) . ", TreatmentB_ " . $nf(count($this->conv_tb_refs) - $dois)
                      . "); DOIs still with more than one citation text after the check (the first kept): " . $nf(count($this->conv_tb_other)) . "; Plazi treatment pages: " . $nf(count($this->conv_tb_srcs));
             $k = $this->conv_tb_check;
-            $lines[] = "TreatmentBank: DOIs found with more than one citation text: " . $nf($k['DOIs']) . ", old-style DOIs cut short: " . $nf($k['cut']) . " (" . $nf($k['citations']) . " citations), checked with CrossRef/DataCite: this DOI's article "
-                     . $nf($k['this DOI']) . "; another article, with its own DOI " . $nf($k['own DOI']) . "; another article, no DOI of its own found (TreatmentB_) " . $nf($k['no DOI']) . "; not checked (re-run) " . $nf($k['not checked']);
+            $lines[] = "TreatmentBank: DOIs found with more than one citation text: " . $nf($k['DOIs']) . ", old-style DOIs cut short: " . $nf($k['cut']) . ", DOIs the master sources.tsv has with another citation text: " . $nf($k['master'])
+                     . " (" . $nf($k['citations']) . " citations), checked with CrossRef/DataCite: this DOI's article " . $nf($k['this DOI']) . "; another article, with its own DOI " . $nf($k['own DOI'])
+                     . "; another article, no DOI of its own found (TreatmentB_) " . $nf($k['no DOI']) . "; neither CrossRef nor DataCite has the DOI, kept (the master has it) " . $nf($k['unregistered']) . "; not checked (re-run) " . $nf($k['not checked']);
             foreach($this->conv_tb_other as $id => $others) $this->conv_debug["TreatmentBank: the same article ID with more than one citation text (Sources.tsv keeps the first)"]["$id -- kept: [{$this->conv_tb_refs[$id]}] also: [" . implode('] [', array_keys($others)) . "]"] = '';
         }
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
@@ -1198,7 +1200,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
        Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
        [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation is used for
        these, then left out of Traits.tsv (Dec 18, 2026): its text is in Sources.tsv (other datasets keep it: it's their only citation text).
-       A DOI found with more than one citation text is checked with CrossRef/DataCite first (cached): see conv_tb_check_shared_dois(). */
+       A DOI found with more than one citation text is checked with CrossRef/DataCite first (cached), and so are an old-style DOI cut short and
+       (Dec 18, 2026) a DOI the master sources.tsv has with another citation text: see conv_tb_check_shared_dois(). */
     const TREATMENTBANK_NAME = 'TreatmentBank'; // the convert's [name] (from TreatmentBank_TraitBank_1_0.tar.gz; output folder TreatmentBank_TraitBank)
     private function conv_tb_finish_row(&$rec)
     {   // (Dec 18, 2026) a TreatmentBank trait row: its referenceID (the article, from bibliographicCitation), and its Plazi page's citation
@@ -1263,6 +1266,13 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
              - else the citation is searched: 'matched' -> the article's own DOI (e.g. 10.1206/3759.2 for Ischnothyreus)
              - else: TreatmentB_[md5 of the citation], as for a citation without a DOI
            CrossRef or DataCite not reached ('error', 'stop'): the DOI is kept as it is; the report says so, and a re-run checks it.
+           (Dec 18, 2026) Also a DOI with one citation text that the master sources.tsv has with another citation text (671 then): Plazi's DOI may be
+           another article's, e.g. 10.11646/zootaxa.3098.1.1 ("Two new species of Theloderma ...", Zootaxa 3098: 1-20) on "A new species of
+           Gracixalus ... Zootaxa 3125 (1): 22-38" (the master's citation is the right one). Its title can share many words with the right one
+           (75% there), so for these the volume and first page are compared too: CrossRef's, when numbers, must be in the citation. If not, or the
+           title is under 75%, the citation is searched: the same DOI again ('matched' or 'possible': e.g. Plazi's pages 181-190 for CrossRef's
+           182-190) -> kept; another DOI 'matched' -> that one; else TreatmentB_. One neither CrossRef nor DataCite has is kept (the master has it:
+           it can't be checked), unless the search matches another DOI.
            Results: conv_tb_cache (citation => referenceID), counted in conv_tb_check and listed in the report. */
         $by_doi = array();
         foreach(self::conv_table_rows($meta) as list($line, $rec)) {
@@ -1277,14 +1287,20 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // (Dec 18, 2026) also an old-style (SICI) DOI cut short: its <...> or [...] part lost in Plazi's text, e.g. 10.1206/0003-0090(2005)2912.0.CO;2
         // (really 10.1206/0003-0090(2005)291<0001:...>2.0.CO;2): it doesn't resolve, so the same check finds the real one (find_DOI() searches the citation)
         $cut = array_filter($by_doi, fn($c, $id) => count($c) == 1 && preg_match('/2\.0\.co(;\d.*)?$/i', $id) && !preg_match('/[\[<]|%3C/i', $id), ARRAY_FILTER_USE_BOTH);
-        $this->conv_tb_check['DOIs'] = count($shared); $this->conv_tb_check['cut'] = count($cut);
-        $shared = $shared + $cut;
+        // (Dec 18, 2026) also a DOI with one citation text that the master sources.tsv has with another citation text (see above)
+        $in_master = array_filter($by_doi, function($c, $id) use ($cut) {
+            $m = $this->conv_tb_master_cits[self::conv_tb_doi_key($id)] ?? null;
+            return count($c) == 1 && !isset($cut[$id]) && $m !== null && $m !== (string) array_key_first($c);
+        }, ARRAY_FILTER_USE_BOTH);
+        $this->conv_tb_check['DOIs'] = count($shared); $this->conv_tb_check['cut'] = count($cut); $this->conv_tb_check['master'] = count($in_master);
+        $shared = $shared + $cut + $in_master;
         $this->conv_tb_check['citations'] = array_sum(array_map('count', $shared));
         if(!$shared) return;
-        echo "\nTreatmentBank: " . $this->conv_tb_check['DOIs'] . " DOIs found with more than one citation text and " . $this->conv_tb_check['cut'] . " old-style DOIs cut short; checking their "
+        echo "\nTreatmentBank: " . $this->conv_tb_check['DOIs'] . " DOIs found with more than one citation text, " . $this->conv_tb_check['cut'] . " old-style DOIs cut short and "
+           . $this->conv_tb_check['master'] . " DOIs the master sources.tsv has with another citation text; checking their "
            . number_format($this->conv_tb_check['citations']) . " citations with CrossRef/DataCite (Full Reference Search; cached answers are used, new ones kept)...\n";
         $frs = new FullReferenceSearchAPI(array()); // its defaults, as the tool (author/title checks, DataCite on)
-        $topic = "TreatmentBank: DOI found with more than one citation text, or an old-style DOI cut short, checked with CrossRef/DataCite";
+        $topic = "TreatmentBank: DOI found with more than one citation text, an old-style DOI cut short, or a DOI the master has with another citation text, checked with CrossRef/DataCite";
         $this->conv_tb_stopped = false; $done = 0;
         $find = function($text) use ($frs) { // find_DOI(), or a 'stop' for the rest of the run once CrossRef has asked us to slow down
             if($this->conv_tb_stopped) return array('status' => 'stop');
@@ -1292,8 +1308,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if(($r['status'] ?? '') === 'stop') $this->conv_tb_stopped = true;
             return $r;
         };
+        $details = function($r, $base) { // (Dec 18, 2026) a master DOI: CrossRef's volume and first page, when numbers, must be in the citation. '' or what isn't
+            $w = array_flip(preg_split('/[^0-9a-z]+/u', mb_strtolower($base), -1, PREG_SPLIT_NO_EMPTY));
+            $bad = array();
+            $vol = trim((string) @$r['crossref_volume']);                    if(ctype_digit($vol) && !isset($w[$vol])) $bad[] = "volume $vol";
+            $fp = trim(explode('-', (string) @$r['crossref_page'])[0]);      if(ctype_digit($fp) && !isset($w[$fp]))   $bad[] = "first page $fp";
+            return $bad ? implode(' and ', $bad) . " (CrossRef) not in the citation" : '';
+        };
         foreach($shared as $id => $cits) {
-            $doi = substr($id, strlen('https://doi.org/'));
+            $doi = rawurldecode(substr($id, strlen('https://doi.org/'))); // (Dec 18, 2026) decoded: the master writes some as ...2.0.co%3B2, which CrossRef wouldn't find
+            $one = isset($in_master[$id]); // (Dec 18, 2026) a master DOI with one citation text: volume and first page compared too; unregistered: kept
             $checked = array(); // citation => array(base, find_DOI's result with the DOI, its title score or null)
             foreach(array_keys($cits) as $cit) {
                 $done++; if($done % 25 == 0) echo " " . $done;
@@ -1306,12 +1330,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $scores = array(); foreach($checked as list($b, $r, $sc)) if($mine($r) && $sc !== null) $scores[] = $sc;
             $best = $scores ? max($scores) : null;
             foreach($checked as $cit => list($base, $r, $score)) {
-                if($mine($r) && ($score === null || ($score >= self::TB_TITLE_MIN && $score >= $best - self::TB_TITLE_GAP))) {
+                $differs = ($one && $mine($r)) ? $details($r, $base) : '';
+                if($mine($r) && $differs === '' && ($score === null || ($score >= self::TB_TITLE_MIN && $score >= $best - self::TB_TITLE_GAP))) {
                     $this->conv_tb_check['this DOI']++;
                     $this->conv_debug[$topic]["$id -- this DOI's article (title " . ($score === null ? 'not compared' : round(100 * $score) . "%") . "): $cit"] = '';
                     continue;
                 }
-                $why = $mine($r) ? "title " . round(100 * $score) . "%, best " . round(100 * $best) . "%" : ((string) @$r['status'] . ($score !== null ? ", title " . round(100 * $score) . "%" : ''));
+                $why = $mine($r) ? "title " . ($score === null ? 'not compared' : round(100 * $score) . "%") . ($one ? '' : ", best " . round(100 * $best) . "%") . ($differs !== '' ? ", $differs" : '')
+                                 : ((string) @$r['status'] . ($score !== null ? ", title " . round(100 * $score) . "%" : ''));
+                if($one && str_contains((string) @$r['text_changes'], 'neither CrossRef nor DataCite has it') && !in_array($r['status'] ?? '', array('matched', 'stop', 'error'))) {
+                    $this->conv_tb_check['unregistered']++; // (Dec 18, 2026) find_DOI() searched the citation without it: nothing matched
+                    $this->conv_debug[$topic]["$id -- kept: neither CrossRef nor DataCite has this DOI, so it can't be checked (the master has it): $cit"] = '';
+                    continue;
+                }
                 if(!in_array($r['status'] ?? '', array('stop', 'error')) && !(($r['status'] ?? '') === 'matched' && !$mine($r))) $r = $find($base); // searched, unless find_DOI() already found another DOI
                 $status = (string) ($r['status'] ?? '');
                 if($status === 'stop' || $status === 'error') {
@@ -1319,9 +1350,12 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                     $this->conv_debug[$topic]["$id -- not checked (CrossRef/DataCite not reached; re-run): $cit"] = '';
                     continue;
                 }
+                $same = (string) @$r['DOI'] !== '' && self::conv_tb_doi_key('https://doi.org/' . $r['DOI']) === self::conv_tb_doi_key($id);
+                if($same && ($status === 'matched' || ($one && $status === 'possible'))) { // (Dec 18, 2026) a master DOI: 'possible' too (e.g. a page differs)
+                    $this->conv_tb_check['this DOI']++; $this->conv_debug[$topic]["$id -- this DOI's article (found again by searching, $status; $why): $cit"] = ''; continue;
+                }
                 if($status === 'matched' && (string) @$r['DOI'] !== '') {
                     $new = self::conv_tb_doi_id((string) $r['DOI']);
-                    if(strtolower($new) === strtolower($id)) { $this->conv_tb_check['this DOI']++; $this->conv_debug[$topic]["$id -- this DOI's article (found again by searching; $why): $cit"] = ''; continue; }
                     $this->conv_tb_cache[$cit] = array($new, 'crossref', $this->conv_tb_cache[$cit][2]);
                     $this->conv_tb_check['own DOI']++;
                     $this->conv_debug[$topic]["$id -- another article ($why); its own DOI $new (\"" . mb_substr((string) @$r['crossref_title'], 0, 100) . "\"): $cit"] = '';
@@ -1341,13 +1375,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return strtolower(rawurldecode($id));
     }
     private function conv_tb_read_master_dois()
-    {   // (Dec 18, 2026) the master sources.tsv's DOI identifiers: lower case => as written there
+    {   // (Dec 18, 2026) the master sources.tsv's DOI identifiers: lower case => as written there (and their citations, in conv_tb_master_cits)
         $out = array();
         $file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
         if(!$file || !($h = fopen($file, 'r'))) return $out;
         while(($row = fgets($h)) !== false) {
-            $id = trim((string) explode("\t", $row, 2)[0]);
-            if(stripos($id, 'https://doi.org/') === 0) $out[self::conv_tb_doi_key($id)] = $id;
+            $p = explode("\t", $row, 3);
+            $id = trim((string) $p[0]);
+            if(stripos($id, 'https://doi.org/') !== 0) continue;
+            $out[self::conv_tb_doi_key($id)] = $id;
+            $this->conv_tb_master_cits[self::conv_tb_doi_key($id)] = trim(preg_replace('/\s+/', ' ', (string) @$p[1])); // (Dec 18, 2026) for conv_tb_check_shared_dois()
         }
         fclose($h);
         return $out;

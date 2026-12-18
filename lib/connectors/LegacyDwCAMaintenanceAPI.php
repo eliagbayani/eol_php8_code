@@ -436,6 +436,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $names = self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
         self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/Sources.tsv", $names);
         self::conv_compare_contributors_with_master($names, $name);
+        // (Dec 19, 2026) the last step, for every legacy DwCA: a column blank in every row is removed from Taxon.tsv and Traits.tsv
+        // (not Sources.tsv: its 2 columns are the master's, and always filled)
+        foreach(array('Taxon.tsv', 'Traits.tsv') as $f) self::conv_drop_empty_columns($this->conv_out_dir . "input_files/$f", $f);
 
         recursive_rmdir($this->conv_temp_dir);
         foreach($this->conv_debug as $topic => $arr) { // counts as "name: count" lines in the report
@@ -486,6 +489,37 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $this->conv_debug[$topic][$l] = '';
             }
         }
+    }
+    private function conv_drop_empty_columns($file, $label)
+    {   /* (Dec 19, 2026) the convert's last step, for every legacy DwCA: a column with no value (blank, or only spaces) in any row is removed
+           from $file, e.g. GloBI's Traits.tsv: 33 of its 43 columns (institutionCode, sex, lifeStage, locality, ..., measurementValue). Each
+           removal is in the convert report ("Columns removed: empty in every row") and on screen. Streamed: one pass finds them (it stops as
+           soon as every column has a value), and the file is rewritten only if one is empty. A file with no data row is left as it is.
+           Returns the removed column names. */
+        if(!($fh = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
+        $cols = explode("\t", rtrim((string) fgets($fh), "\r\n"));
+        $empty = array_flip(array_keys($cols)); $rows = 0;
+        while($empty && ($line = fgets($fh)) !== false) {
+            $line = rtrim($line, "\r\n"); if($line === '') continue;
+            $rows++; // the columns with a value in this row (built-in array functions: GloBI's 6 million rows)
+            foreach(array_intersect_key(array_filter(array_map('trim', explode("\t", $line)), 'strlen'), $empty) as $i => $x) unset($empty[$i]);
+        }
+        fclose($fh);
+        if(!$empty || !$rows || count($empty) == count($cols)) { echo "\n$label: no column is empty in every row\n"; return array(); }
+        $removed = array_values(array_intersect_key($cols, $empty));
+        $keep = array_diff_key($cols, $empty);
+        $part = "$file.part"; $n = 0; $pad = array_fill(0, count($cols), ''); // a short row (shouldn't be) still gets every kept column
+        if(!($in = fopen($file, 'r')) || !($out = fopen($part, 'w'))) self::conv_exit("Cannot rewrite [$file] without its empty columns.");
+        while(($line = fgets($in)) !== false) {
+            $line = rtrim($line, "\r\n"); if($line === '') continue;
+            fwrite($out, implode("\t", array_intersect_key(explode("\t", $line) + $pad, $keep)) . "\n"); $n++;
+        }
+        fclose($in); fclose($out);
+        if(!rename($part, $file)) { @unlink($part); self::conv_exit("Cannot replace [$file] with its copy without the empty columns."); }
+        $msg = "$label: " . count($removed) . " of " . count($cols) . " columns removed, empty in every one of its " . number_format($n - 1) . " rows: " . implode(', ', $removed);
+        echo "\n$msg\n";
+        $this->conv_debug['Columns removed: empty in every row'][$msg] = '';
+        return $removed;
     }
     private function conv_exit($reason)
     {   // stops the conversion: no half-written output is left

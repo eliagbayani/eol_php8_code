@@ -11,6 +11,9 @@ php do_terms_mtce.php _ '{"task": "update_terms_from_googlesheet", "publish": 1}
 php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo"}'                          //(Dec 6, 2026) our local Terms copy (TB_files) vs Zenodo's latest: same record + same md5 = equal;
                                                                                          //  else Zenodo's terms_1.0.tsv is downloaded and overwrites ours (old one kept as .bak_YYYY-MM-DD)
 php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo", "dry_run_YN": 1}'         //  compare only, never downloads
+php do_terms_mtce.php _ '{"task": "apply_googlesheet_to_local"}'                       //(Dec 19, 2026) Sheet edits not published on Zenodo yet: download + build + QC (never uploads);
+                                                                                         //  QC passes and the Sheet differs from Zenodo -> it becomes our local copy (TB_files, old one kept as .bak_YYYY-MM-DD),
+                                                                                         //  recorded in TB_files/22776577.from_googlesheet.json; "file": "<path>" = a checked sheet download instead
     All files go in the folder CONTENT_RESOURCE_LOCAL_PATH/Terms_maintenance/ (created if it doesn't exist).
     Only the newest 5 sheet downloads (terms_googlesheet_*.tsv) and the newest 10 error reports (Terms_file_errors_*.tsv) are kept; older ones are deleted.
     - Step 1: downloads the Google Sheet as TSV -> CONTENT_RESOURCE_LOCAL_PATH/Terms_maintenance/terms_googlesheet_<date>.tsv

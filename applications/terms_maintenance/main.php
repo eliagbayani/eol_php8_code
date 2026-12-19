@@ -16,6 +16,11 @@ namespace php_active_record;
        Next to [Check ...] only in development (the Mac, MY_ENV); everywhere, it is offered after a check when our copy's content differs from Zenodo's.
        Equal (same record and same md5): says so. Not equal: downloads Zenodo's latest terms_1.0.tsv and overwrites our local file (old one kept as .bak_YYYY-MM-DD).
        No password: it only downloads from Zenodo, and uploads nothing.
+   - [Apply Google Sheet to local copy] (Dec 19, 2026; offered after a check that passes and finds changes from Zenodo's latest)
+       = php do_terms_mtce.php _ '{"task": "apply_googlesheet_to_local", "file": "<the checked sheet download>"}'
+       For Sheet edits the Data Managers haven't published on Zenodo yet: the checked Sheet becomes our local Terms file (TB_files, used by the pipelines),
+       the old one kept as .bak_YYYY-MM-DD; TB_files/22776577.from_googlesheet.json records it, so the page says "the Google Sheet of <date>"
+       instead of "differs from Zenodo". When they publish a new version, the usual download replaces it. No password: it uploads nothing.
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 ini_set('error_reporting', false);
@@ -65,6 +70,10 @@ function local_copy_note($ret)
     $local = (string) ($ret['local_record'] ?? ''); $latest = (string) ($ret['zenodo_record'] ?? '');
     $local_md5 = (string) ($ret['local_md5'] ?? ''); $zenodo_md5 = (string) ($ret['zenodo_md5'] ?? '');
     if($latest === '') return '';
+    $sheet = $ret['local_from_sheet'] ?? null; // (Dec 19, 2026) a Google Sheet applied locally
+    if($sheet && $local === $latest)
+        return "<p><small>Our local copy (TB_files, used by the pipelines) is " . sheet_note($sheet) . ". When the Data Managers publish a new version, the usual download replaces it."
+             . " To put Zenodo's latest version back now instead: " . compare_button(true, true) . "</small></p>";
     if($local === $latest) {
         if($zenodo_md5 === '') return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . ").</small></p>";
         if($local_md5 === $zenodo_md5) return "<p><small>Our local copy (TB_files, used by the pipelines) is also Zenodo's latest version (record " . h($latest) . "), with the same content (md5 " . h($local_md5) . ").</small></p>";
@@ -75,10 +84,35 @@ function local_copy_note($ret)
              . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::compare_command()) . "</code></div>"
              . "<div style='margin-top:6px'>OR you can click this button: " . compare_button(true) . "</div>";
     }
-    return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) is " . ($local === '' ? "missing" : "record " . h($local)) . "; Zenodo's latest is record " . h($latest) . ".</b>"
+    return "<p class='bad'><b>Our local copy (TB_files, used by the pipelines) is " . ($local === '' ? "missing" : "record " . h($local)) . ($sheet ? " (with " . sheet_note($sheet) . ")" : '') . "; Zenodo's latest is record " . h($latest) . ".</b>"
          . " To download it, click [Copy], then paste it in the container, in <code>update_resources/connectors</code>:</p>"
          . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::download_command()) . "</code></div>"
          . download_button($latest);
+}
+function sheet_note($m)
+{   // (Dec 19, 2026) our local copy is a Google Sheet applied with [Apply Google Sheet to local copy] (TermsMaintenanceAPI::local_from_sheet()), '' if not
+    if(!$m) return '';
+    return "the Google Sheet as checked on " . h($m['applied']) . " ([" . h($m['sheet']) . "]), on top of Zenodo's record " . h($m['based_on_record'])
+         . ": <b>" . h(TermsMaintenanceAPI::changes_count_text($m['changes'])) . " not on Zenodo yet</b>";
+}
+function local_sheet_marker($api_class)
+{   // (Dec 19, 2026) for the top [Compare local terms to Zenodo]: is our local copy a Google Sheet applied locally? (the class prints its parameters: not shown)
+    ob_start();
+    try { $o = new $api_class(array('task' => '')); $m = $o->local_from_sheet(); } catch(\Throwable $e) { $m = null; }
+    ob_end_clean();
+    return $m;
+}
+function apply_button($ret)
+{   // (Dec 19, 2026) [Apply Google Sheet to local copy]: after a check that passed and found changes from Zenodo's latest. Applies exactly the checked download.
+    $c = $ret['changes'] ?? array();
+    if(!empty($ret['local_from_sheet']) && ($ret['local_md5'] ?? '') !== '' && $ret['local_md5'] === ($ret['terms_md5'] ?? '') && ($ret['local_record'] ?? '') === ($ret['zenodo_record'] ?? ''))
+        return "<p><b>Our local copy (TB_files, used by the pipelines) is already this Google Sheet</b> (" . h(TermsMaintenanceAPI::changes_count_text($c)) . " not on Zenodo yet).</p>";
+    return "<form method='post' action='main.php' style='margin-top:10px' onsubmit=\"this.querySelector('input[type=submit]').disabled = true; this.querySelector('span.wait').style.display = 'inline';\">"
+         . "Or, without uploading to Zenodo: use this Google Sheet as our local Terms file now (TB_files, used by the pipelines), e.g. while the Data Managers"
+         . " haven't published these " . h(TermsMaintenanceAPI::changes_count_text($c)) . ". When they publish a new version, the usual download replaces it.<br>"
+         . "<input type='hidden' name='action' value='apply_sheet'><input type='hidden' name='source' value='" . h(basename((string) $ret['source'])) . "'>"
+         . "<input type='submit' value='Apply Google Sheet to local copy'>"
+         . "<span class='wait' style='display:none; color:#008000; font-weight:bold'> Checking again and applying. This takes about a minute<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
 }
 function download_button($latest)
 {   // (Dec 4, 2026) "OR you can click this button": runs the same command as the [Copy] box above (action download_terms); $latest = Zenodo's latest record, to confirm the download
@@ -87,9 +121,11 @@ function download_button($latest)
          . "<input type='submit' value='Download Terms file from Zenodo'>"
          . "<span style='display:none; color:#008000; font-weight:bold'> Downloading from Zenodo. This can take a minute<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
 }
-function compare_button($inline = false)
+function compare_button($inline = false, $from_sheet = false)
 {   // (Dec 6, 2026) [Compare local terms to Zenodo] (action compare_local) = TermsMaintenanceAPI::compare_command(): equal -> says so; else downloads Zenodo's latest and overwrites ours
-    return "<form method='post' action='main.php' style='" . ($inline ? "display:inline" : "margin-top:6px") . "' onsubmit=\"this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';\">"
+    // (Dec 19, 2026) $from_sheet: our copy is a Google Sheet applied locally, which this would replace: asks first
+    $ask = $from_sheet ? "if(!confirm('Our local Terms file is the Google Sheet, with terms not on Zenodo yet.\\n\\nReplace it with Zenodo\\'s latest version?')) return false; " : '';
+    return "<form method='post' action='main.php' style='" . ($inline ? "display:inline" : "margin-top:6px") . "' onsubmit=\"" . $ask . "this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';\">"
          . "<input type='hidden' name='action' value='compare_local'><input type='submit' value='Compare local terms to Zenodo'>"
          . "<span style='display:none; color:#008000; font-weight:bold; white-space:nowrap'> Comparing with Zenodo<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
 }
@@ -156,10 +192,31 @@ if($action == 'check') {
                       . "<input type='password' name='password' placeholder='password' required autocomplete='off'> "
                       . "<input type='submit' value='Upload to Zenodo'></form>";
             }
+            if(empty($ret['identical_to_zenodo'])) $out .= apply_button($ret); // (Dec 19, 2026)
             $out .= local_copy_note($ret);
         }
     }
     $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
+}
+elseif($action == 'apply_sheet') {
+    // (Dec 19, 2026) [Apply Google Sheet to local copy] = php do_terms_mtce.php _ '{"task": "apply_googlesheet_to_local", "file": "<the checked sheet download>"}'
+    $source = basename((string) ($_POST['source'] ?? ''));
+    if(!preg_match($sheet_re, $source) || !is_file($work_dir . $source)) $out .= "<p class='bad'>The checked file [" . h($source) . "] wasn't found. Please run the check again. Our local copy was not changed.</p>";
+    else {
+        [$ret, $log] = run_task($api_class, array('task' => 'apply_googlesheet_to_local', 'file' => $work_dir . $source));
+        if(!$ret) $out .= "<p class='bad'><b>It didn't work.</b> Our local copy was not changed, unless the log says otherwise. See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
+                        . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::apply_command($work_dir . $source)) . "</code></div>";
+        elseif($ret['errors']) $out .= "<p class='bad'><b>QC failed: " . number_format($ret['errors']) . " error(s).</b> Our local copy was not changed. Please run the check again.</p>";
+        elseif(!empty($ret['identical_to_zenodo'])) $out .= "<p><b>The Google Sheet is identical to Zenodo's latest version</b> (record " . h($ret['zenodo_record']) . "): there's nothing to apply. Our local copy was not changed.</p>" . local_copy_note($ret);
+        elseif($ret['applied'] === 'already') $out .= "<p class='good'><b>Already applied:</b> our local copy (TB_files, used by the pipelines) is already this Google Sheet. Nothing was changed.</p>";
+        else {
+            $out .= "<p class='good'><b>Applied:</b> our local Terms file (TB_files, used by the pipelines) is now " . sheet_note($ret['local_from_sheet']) . "."
+                  . ($ret['backup'] !== '' ? " The old one is kept as [" . h(basename($ret['backup'])) . "]." : '') . " Nothing was uploaded to Zenodo.</p>"
+                  . "<p><small>When the Data Managers publish a new version on Zenodo, the usual download ([Download Terms file from Zenodo]) replaces it.</small></p>";
+            $out .= changes_html($ret);
+        }
+    }
+    if(isset($log)) $out .= "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
 }
 elseif($action == 'download_terms') {
     // (Dec 4, 2026) [Download Terms file from Zenodo]: exactly TermsMaintenanceAPI::download_command() (the [Copy] command), run in update_resources/connectors,
@@ -193,7 +250,8 @@ elseif($action == 'compare_local') {
         $was[] = $ret['local_md5_before'] === '' ? "no Terms file" : "md5 " . h($ret['local_md5_before']);
         $out .= "<p class='good'><b>Not equal</b> (ours was " . implode(", ", $was) . "): <b>downloaded Zenodo's latest version</b> (record " . h($ret['zenodo_record'])
               . ", md5 " . h($ret['zenodo_md5']) . ") and overwrote our local Terms file (TB_files, used by the pipelines)."
-              . ($ret['backup'] !== '' ? " The old one is kept as [" . h(basename($ret['backup'])) . "]." : '') . "</p>";
+              . ($ret['backup'] !== '' ? " The old one is kept as [" . h(basename($ret['backup'])) . "]." : '')
+              . (!empty($ret['from_sheet_before']) ? " It was the Google Sheet applied on " . h($ret['from_sheet_before']['applied']) . " (" . h(TermsMaintenanceAPI::changes_count_text($ret['from_sheet_before']['changes'])) . " not on Zenodo)." : '') . "</p>";
     }
     else $out .= "<p class='bad'><b>The comparison or the download didn't work.</b> Our local copy was not changed, unless the log says otherwise. See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
               . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(TermsMaintenanceAPI::compare_command()) . "</code></div>";
@@ -261,6 +319,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
         <small>The master TraitBank Terms file is in <a href="<?php echo h($sheet_url) ?>" target="_blank">Google Sheets</a>, edited by the data managers.<br><br>
         The button below <b>[Check Terms from Google Sheets]</b>, downloads the file from Google Sheets, builds the Terms file and runs the quality checks (QC). It never uploads anything.<br><br>
         If there are errors, download the report: each problem has its row number in the Google Sheets.<br><br>
+        If there are none but the Data Managers haven't published the changes on Zenodo yet, <b>[Apply Google Sheet to local copy]</b> (after the check) makes the Google Sheet our local Terms file (TB_files, used by the pipelines) now. It uploads nothing.<br><br>
         <?php if($is_dev): ?>The button <b>[Compare local terms to Zenodo]</b> compares our local Terms file (TB_files, used by the pipelines) with Zenodo's latest version: if they are equal, it says so; if not, it downloads Zenodo's latest and overwrites our local file (the old one is kept as a .bak).<br><br><?php endif; ?>
         <span style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap">
             <span>If there are none, you can publish the file on <a href="<?php echo h($zenodo_url) ?>" target="_blank">Zenodo</a> (Terms, concept 22776577).</span>
@@ -275,7 +334,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
             <input type="submit" value="Check Terms from Google Sheets">
             <span style="display:none; color:#008000; font-weight:bold"> This takes about a minute. Checking<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
         </form>
-        <?php if($is_dev) echo compare_button(true); // (Dec 6, 2026) development (the Mac) only: see $is_dev ?>
+        <?php if($is_dev) echo compare_button(true, local_sheet_marker($api_class) !== null); // (Dec 6, 2026) development (the Mac) only: see $is_dev; (Dec 19, 2026) asks first if our copy is a Google Sheet ?>
         </div>
     </td></tr>
     <?php if($out) echo "<tr><td>$out</td></tr>"; ?>

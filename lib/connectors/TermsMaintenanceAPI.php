@@ -6,6 +6,8 @@ namespace php_active_record;
    Task update_terms_from_googlesheet: download the sheet -> build terms.tsv -> quality control (QC)
        -> QC fails:   Terms_file_errors_YYYY-MM-DD-HH-MM.tsv (to be emailed to the data manager), nothing is uploaded
        -> QC passes:  terms.tsv is uploaded to Zenodo as terms_1.0.tsv (a draft, unless "publish": 1)
+   Task apply_googlesheet_to_local (Dec 19, 2026): the same download + build + QC, never uploads; QC passes -> terms.tsv becomes our local copy
+       in TB_files (used by the pipelines), for Google Sheet edits the Data Managers haven't published on Zenodo yet. See apply_googlesheet_to_local().
 ----------------------------------------------------
 */
 use \AllowDynamicProperties; //for PHP 8.2
@@ -50,6 +52,12 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
             $ret = self::compare_local_to_zenodo();
             if($ret) echo "\nResult: " . json_encode($ret) . "\n";
             return $ret; // used by applications/terms_maintenance/main.php [Compare local terms to Zenodo]
+        }
+        elseif($task == 'apply_googlesheet_to_local') {
+            // (Dec 19, 2026) the Google Sheet (or "file": the checked download) -> QC -> our local Terms copy in TB_files; never uploads
+            $ret = self::apply_googlesheet_to_local();
+            if($ret) echo "\nResult: " . json_encode($ret) . "\n";
+            return $ret; // used by applications/terms_maintenance/main.php [Apply Google Sheet to local copy]
         }
         else echo "\nERROR: Unknown task [$task]\n";
         return false;
@@ -119,7 +127,7 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $changes = self::changes_from_zenodo($rows, $zenodo['rows']); // (Dec 4, 2026) what the check found changed, said in the log and on the page
         self::qc($rows, $zenodo['dup_groups']);
         $ret = self::finish(count($rows), $terms_tsv, $dry_run, $publish, $zenodo);
-        if($ret) { $ret['source'] = $source; $ret['changes'] = $changes; }
+        if($ret) { $ret['source'] = $source; $ret['changes'] = $changes; $ret['terms_md5'] = md5_file($terms_tsv); } // terms_md5: the terms.tsv built (Dec 19, 2026)
         return $ret;
     }
     private function qc($rows, $zenodo_dup_groups)
@@ -271,10 +279,11 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $ret = array('rows' => $n_rows, 'errors' => count($errors), 'warnings' => count($warnings), 'report' => null, 'uploaded' => false,
                      'identical_to_zenodo' => $zenodo && $terms_tsv && $zenodo['checksum'] === "md5:" . md5_file($terms_tsv), // our terms.tsv = Zenodo's latest file
                      'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id(), // local: our copy in TB_files/
-                     'zenodo_md5' => $zenodo ? preg_replace('/^md5:/', '', $zenodo['checksum']) : '', 'local_md5' => $this->local_terms_md5()); // (Dec 6, 2026) same content, not only the same record ID
+                     'zenodo_md5' => $zenodo ? preg_replace('/^md5:/', '', $zenodo['checksum']) : '', 'local_md5' => $this->local_terms_md5(), // (Dec 6, 2026) same content, not only the same record ID
+                     'local_from_sheet' => $this->local_from_sheet()); // (Dec 19, 2026) our copy is a Google Sheet applied with apply_googlesheet_to_local(), or null
         if($ret['zenodo_record'] !== '') echo "Our local copy (TB_files, used by the pipelines): " . ($ret['local_record'] === '' ? "none yet" : "record {$ret['local_record']}")
                                            . ($ret['local_record'] === $ret['zenodo_record'] ? ", Zenodo's latest" : "; Zenodo's latest is record {$ret['zenodo_record']}: download it")
-                                           . ($ret['local_record'] === $ret['zenodo_record'] ? self::md5_text($ret) : '') . "\n";
+                                           . ($ret['local_record'] === $ret['zenodo_record'] ? self::md5_text($ret) : self::sheet_text($ret['local_from_sheet'])) . "\n";
         $by_check = array(); foreach($this->report as $x) @$by_check["$x[0]: $x[1]"]++;
         ksort($by_check);
         echo "\nQC:\n"; if(!$by_check) echo "    no problems found\n";
@@ -319,7 +328,8 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if(!$file) { echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . self::ZENODO_FILENAME . "]\n"; return false; }
         $record_id = (string) $latest['id']; $zenodo_md5 = preg_replace('/^md5:/', '', strtolower((string) $file['checksum']));
         $ret = array('equal' => false, 'downloaded' => false, 'zenodo_record' => $record_id, 'local_record_before' => $this->local_record_id(),
-                     'zenodo_md5' => $zenodo_md5, 'local_md5_before' => $this->local_terms_md5(), 'backup' => '');
+                     'zenodo_md5' => $zenodo_md5, 'local_md5_before' => $this->local_terms_md5(), 'backup' => '',
+                     'from_sheet_before' => $this->local_from_sheet()); // (Dec 19, 2026) a Google Sheet applied locally: replaced too, if not equal
         $ret['local_record'] = $ret['local_record_before']; $ret['local_md5'] = $ret['local_md5_before'];
         echo "Zenodo's latest: record $record_id, [" . self::ZENODO_FILENAME . "] md5 $zenodo_md5\n";
         echo "Our local copy:  " . ($ret['local_record'] === '' ? "no record ID" : "record {$ret['local_record']}") . ", "
@@ -333,6 +343,7 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if($ret['local_record'] !== $record_id) $why[] = $ret['local_record'] === '' ? "our record ID is missing" : "our record is {$ret['local_record']}, Zenodo's latest is $record_id";
         if($ret['local_md5'] === '') $why[] = "our Terms file is missing";
         elseif($ret['local_md5'] !== $zenodo_md5) $why[] = "the content differs (md5)";
+        if($ret['from_sheet_before']) $why[] = "our copy is the Google Sheet applied on " . $ret['from_sheet_before']['applied'] . " (not on Zenodo): it will be replaced by Zenodo's latest";
         echo "\nNot equal: " . implode("; ", $why) . ".\n";
         if($dry_run) { echo "Dry run: nothing was downloaded.\n"; return $ret; }
         $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
@@ -376,8 +387,86 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
     {   // (Dec 6, 2026) for the log: does our local file have the same content (md5) as Zenodo's latest file?
         if(($ret['zenodo_md5'] ?? '') === '') return '';
         if(($ret['local_md5'] ?? '') === '') return ", but our local Terms file was not found: download it again";
+        if(!empty($ret['local_from_sheet'])) return self::sheet_text($ret['local_from_sheet']); // (Dec 19, 2026) differs on purpose: the Google Sheet applied locally
         return $ret['local_md5'] === $ret['zenodo_md5'] ? ", same content (md5 {$ret['local_md5']})"
              : ", but its content differs from Zenodo's file (md5 {$ret['local_md5']}, Zenodo's {$ret['zenodo_md5']}): download it again";
+    }
+    static function sheet_text($m)
+    {   // (Dec 19, 2026) for the log: our local copy is a Google Sheet applied with apply_googlesheet_to_local() ($m = local_from_sheet()), '' if not
+        if(!$m) return '';
+        return ", the Google Sheet applied on {$m['applied']} (" . basename($m['sheet']) . "), not on Zenodo yet: " . self::changes_count_text($m['changes']);
+    }
+    static function changes_count_text($c)
+    {   // only the kinds there are, e.g. "2 new terms", "1 new and 3 changed terms", "1 changed term"
+        $parts = array(); $n = 0;
+        foreach(array('new', 'changed', 'removed') as $k) if(($x = (int) ($c[$k] ?? 0)) > 0) { $parts[] = number_format($x) . " $k"; $n += $x; }
+        if(!$parts) return "no changed terms";
+        $last = array_pop($parts);
+        return ($parts ? implode(", ", $parts) . " and " : '') . $last . ($n == 1 ? " term" : " terms");
+    }
+    static function apply_command($file = '')
+    {   // (Dec 19, 2026) = [Apply Google Sheet to local copy]; $file: the checked sheet download (the page passes it), else the sheet is downloaded again
+        return "php do_terms_mtce.php _ '{\"task\": \"apply_googlesheet_to_local\"" . ($file !== '' ? ", \"file\": \"$file\"" : '') . "}'";
+    }
+    protected function sheet_marker_file()
+    {   // (Dec 19, 2026) TB_files/22776577.from_googlesheet.json: written when a Google Sheet becomes our local copy (protected: a test points it elsewhere)
+        return dirname($this->record_id_file()) . "/" . $this->main_datasets['Terms_conceptID'] . ".from_googlesheet.json";
+    }
+    function local_from_sheet()
+    {   /* (Dec 19, 2026) is our local Terms copy a Google Sheet applied with apply_googlesheet_to_local()? Returns the marker (array: sheet, applied,
+           based_on_record, md5, changes) or null. The marker counts only while our copy is still exactly that file on that record: same md5, and
+           TB_files/22776577.record_id still the record it was based on. A later download of a new Zenodo version (generate_csv_new_model.php download_only,
+           which doesn't know the marker) changes both, so the marker no longer counts, with no change needed there. */
+        $f = $this->sheet_marker_file();
+        if(!is_file($f) || !is_array($m = json_decode((string) file_get_contents($f), true))) return null;
+        if(($m['md5'] ?? '') === '' || ($m['md5'] ?? '') !== $this->local_terms_md5() || (string) ($m['based_on_record'] ?? '') !== $this->local_record_id()) return null;
+        return $m;
+    }
+    private function apply_googlesheet_to_local()
+    {   /* (Dec 19, 2026) [Apply Google Sheet to local copy]: the Data Managers edited the Google Sheet but didn't publish a new Terms version on Zenodo
+           (e.g. only 2 new rows). This makes the Sheet our local Terms copy in TB_files (used by the pipelines) now, without uploading anything.
+           1. exactly as the check: download the sheet (or "file": the checked download) -> terms.tsv -> QC (dry run: never uploads)
+           2. refused if QC has an error, or if the sheet is identical to Zenodo's latest (nothing to apply: [Compare local terms to Zenodo] / download instead)
+           3. terms.tsv overwrites our local terms_1.0.tsv (the old one kept as .bak_YYYY-MM-DD); TB_files/22776577.record_id = Zenodo's latest record,
+              the version the sheet's changes are on top of; TB_files/22776577.from_googlesheet.json says so (see local_from_sheet()).
+           When the Data Managers publish a new version, the usual download replaces our copy and the marker no longer counts.
+           Never touches the Google Sheet, never uploads. Returns the result array, or false. */
+        $this->param['dry_run_YN'] = 1; unset($this->param['publish']); // a check, never an upload
+        echo "\nApplying the Google Sheet to our local Terms copy (TB_files, used by the pipelines). Nothing is uploaded to Zenodo.\n";
+        $ret = self::update_terms_from_googlesheet();
+        if(!$ret) { echo "ERROR: The check could not run. Our local copy was not changed.\n"; return false; }
+        $ret['applied'] = false; $ret['backup'] = '';
+        $ret['local_record_before'] = $ret['local_record']; $ret['local_md5_before'] = $ret['local_md5']; $ret['from_sheet_before'] = $ret['local_from_sheet'];
+        if($ret['errors']) { echo "\nNot applied: QC failed (" . number_format($ret['errors']) . " error(s)). Our local copy was not changed.\n"; return $ret; }
+        if($ret['identical_to_zenodo']) {
+            echo "\nNot applied: the Google Sheet is identical to Zenodo's latest version (record {$ret['zenodo_record']}), so there's nothing to apply."
+               . " To make our local copy Zenodo's latest: " . self::compare_command() . "\n";
+            return $ret;
+        }
+        if($ret['local_md5'] !== '' && $ret['local_md5'] === $ret['terms_md5'] && $ret['local_record'] === $ret['zenodo_record'] && $ret['local_from_sheet']) {
+            echo "\nAlready applied: our local copy is already this Google Sheet (md5 {$ret['terms_md5']}). Nothing was changed.\n";
+            $ret['applied'] = 'already'; return $ret;
+        }
+        $terms_tsv = $this->work_dir . "terms.tsv";
+        $tmp = tempnam(sys_get_temp_dir(), 'terms_sheet_');
+        if(!copy($terms_tsv, $tmp) || md5_file($tmp) !== $ret['terms_md5']) { // e.g. another check rebuilt terms.tsv meanwhile
+            @unlink($tmp); echo "ERROR: [$terms_tsv] changed while this ran (another check?). Our local copy was not changed. Please try again.\n"; return false;
+        }
+        $ok = $this->refresh_local_copy($tmp, $ret['zenodo_record']); unlink($tmp); // also removes an older marker
+        if(!$ok) { echo "ERROR: Our local copy was not changed (see above).\n"; return false; }
+        $dest = $this->terms_dest(); $bak = "$dest.bak_" . date("Y-m-d");
+        $ret['backup'] = $ret['local_md5_before'] !== '' && is_file($bak) ? $bak : '';
+        $marker = array('sheet' => basename((string) $ret['source']), 'applied' => date("Y-m-d H:i"), 'based_on_record' => $ret['zenodo_record'],
+                        'md5' => $ret['terms_md5'], 'changes' => array('new' => $ret['changes']['new'], 'changed' => $ret['changes']['changed'], 'removed' => $ret['changes']['removed']));
+        if(file_put_contents($this->sheet_marker_file(), json_encode($marker, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false) {
+            echo "ERROR: Cannot write [" . $this->sheet_marker_file() . "]: our local copy is the Google Sheet, but the page will show it as 'differs from Zenodo'.\n"; return false;
+        }
+        $ret['local_record'] = $this->local_record_id(); $ret['local_md5'] = $this->local_terms_md5(); $ret['local_from_sheet'] = $this->local_from_sheet();
+        $ret['applied'] = $ret['local_md5'] === $ret['terms_md5'] && $ret['local_from_sheet'] !== null;
+        echo $ret['applied'] ? "Done: our local Terms file is now the Google Sheet [" . $marker['sheet'] . "] (md5 {$ret['terms_md5']}), on top of Zenodo's record {$ret['zenodo_record']}: "
+                               . self::changes_count_text($marker['changes']) . " not on Zenodo yet. When the Data Managers publish a new version, download it as usual.\n"
+                             : "ERROR: after applying, our local copy is not the Google Sheet (md5 {$ret['local_md5']}).\n";
+        return $ret['applied'] ? $ret : false;
     }
     static function compare_command()
     {   // (Dec 6, 2026) = [Compare local terms to Zenodo]
@@ -397,6 +486,7 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if(is_file($dest) && !copy($dest, "$dest.bak_" . date("Y-m-d"))) { echo "\nERROR: Cannot back up [$dest]: our local copy was not updated. To refresh it:\n$cmd\n"; return false; }
         if(!copy($terms_tsv, "$dest.tmp") || !rename("$dest.tmp", $dest)) { @unlink("$dest.tmp"); echo "\nERROR: Cannot write [$dest]. To refresh our local copy:\n$cmd\n"; return false; }
         file_put_contents($this->record_id_file(), $record_id);
+        if(is_file($this->sheet_marker_file())) unlink($this->sheet_marker_file()); // (Dec 19, 2026) a Zenodo version now: no longer a Google Sheet applied locally
         echo "\nOur local copy (TB_files, used by the pipelines) is now record $record_id: [$dest]" . (is_file("$dest.bak_" . date("Y-m-d")) ? " (the old one: [" . basename($dest) . ".bak_" . date("Y-m-d") . "])" : '') . "\n";
         return true;
     }

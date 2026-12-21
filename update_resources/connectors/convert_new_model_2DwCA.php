@@ -15,7 +15,18 @@ $timestart = time_elapsed();
 // print_r($argv);
 $params['jenkins_or_cron'] = @$argv[1]; //not needed here
 $param                     = json_decode(@$argv[2], true); //print_r($param); exit;
+/* (Dec 22, 2026) A convert that stops before its end ends with exit code 1, so the Jenkins build stops at this step and shows FAILURE.
+   Its ERRORs (e.g. "ERROR: No sources.tsv (the master References file)", "ERROR: Cannot get Zenodo info.", here or in ZenodoTraitBankAPI)
+   are exit("...") calls, which end with exit code 0: Jenkins went on, and the next steps re-processed the previous build's converted archive
+   (Sexual Systems and Characters, build 23, Dec 12: a Zenodo SSL error at the Sources lookup; also its build 19, Nov 8). A fatal error too. */
+$GLOBALS['convert_finished'] = false;
+register_shutdown_function(function () {
+    if (!empty($GLOBALS['convert_finished'])) return;
+    echo "\nERROR: the convert stopped before its end (see the ERROR above): exit code 1, so the Jenkins build stops here.\n";
+    exit(1);
+});
 process_resource_url($param, $timestart);
+$GLOBALS['convert_finished'] = true;
 function process_resource_url($param, $timestart)
 {
     // require_library('connectors/DwCA_Utility');

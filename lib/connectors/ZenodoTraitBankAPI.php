@@ -967,7 +967,7 @@ class ZenodoTraitBankAPI
                 if ($code != 204) return $discard("Cannot remove the previous [$up_name] from the draft (HTTP $code): " . $this->zenodo_error_message($res));
                 echo "Removed the previous [$up_name] from the draft\n";
             }
-            [$code, $res] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($up_name), $token, null, $up_path);
+            [$code, $res] = $this->zenodo_upload_file($bucket, $up_name, $up_path, $md5s[$up_name], $token); // (Dec 22, 2026) tried again after a 5xx
             if ($code != 200 && $code != 201) return $discard("Upload of [$up_name] failed (HTTP $code): " . $this->zenodo_error_message($res));
             if (strtolower((string) ($res['checksum'] ?? '')) !== "md5:" . $md5s[$up_name]) return $discard("Uploaded [$up_name] has the wrong checksum [" . ($res['checksum'] ?? 'none') . "], expected [md5:" . $md5s[$up_name] . "]");
             echo "Uploaded [$up_name] (" . number_format(filesize($up_path)) . " bytes, md5 verified)\n";
@@ -1293,7 +1293,7 @@ class ZenodoTraitBankAPI
         };
         if (!($bucket = $res['links']['bucket'] ?? null)) return $delete("The draft has no upload (bucket) link");
         foreach ($uploads as $name => $path) { // check 2: each file's MD5 on Zenodo
-            [$code, $up] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($name), $token, null, $path);
+            [$code, $up] = $this->zenodo_upload_file($bucket, $name, $path, $md5s[$name], $token); // (Dec 22, 2026) tried again after a 5xx
             if ($code != 200 && $code != 201) return $delete("Upload of [$name] failed (HTTP $code): " . $this->zenodo_error_message($up));
             if (strtolower((string) ($up['checksum'] ?? '')) !== "md5:" . $md5s[$name]) return $delete("Uploaded [$name] has the wrong checksum [" . ($up['checksum'] ?? 'none') . "], expected [md5:" . $md5s[$name] . "]");
             echo "Uploaded [$name] (" . number_format(filesize($path)) . " bytes, md5 verified)\n";
@@ -1422,6 +1422,27 @@ class ZenodoTraitBankAPI
             $dates[] = $x;
         }
         return $dates;
+    }
+    private function zenodo_upload_file($bucket, $name, $path, $md5, $token)
+    {   /* (Dec 22, 2026) uploads one file into a draft's bucket. A server error (5xx) or no answer (HTTP 0: no connection, or one of the
+           upload's own limits in zenodo_api_request()) is tried again, up to ZENODO_LOOKUP_TRIES times, 10, 20, 30 s apart; a 4xx is not.
+           TRY plant traits' Traits.tsv.gz (5.9 MB) was all sent, then Zenodo's gateway answered "504 Gateway Time-out": the draft was
+           discarded. Before each new try the bucket is read: if Zenodo has the file with our MD5 after all, it isn't sent again.
+           Returns array(HTTP code, response) as zenodo_api_request(); the caller checks the MD5 in the response, as before. */
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10;
+        for ($try = 1; ; $try++) {
+            [$code, $res] = $this->zenodo_api_request('PUT', "$bucket/" . rawurlencode($name), $token, null, $path);
+            if ($code == 200 || $code == 201 || ($code >= 400 && $code < 500) || $try >= $tries) return array($code, $res);
+            echo "Zenodo didn't answer (HTTP $code" . ($code == 0 ? ": " . ($res['message'] ?? '') : '') . ") for the upload of [$name] (try $try of $tries): asking again in " . ($wait * $try) . " s...\n";
+            if ($wait) sleep($wait * $try);
+            [$c, $listing] = $this->zenodo_api_request('GET', $bucket, $token);
+            if ($c == 200) foreach ((array) ($listing['contents'] ?? array()) as $o) {
+                if (($o['key'] ?? '') === $name && strtolower((string) ($o['checksum'] ?? '')) === "md5:$md5") {
+                    echo "  Zenodo has [$name] with our MD5 after all: not sent again\n";
+                    return array(200, $o);
+                }
+            }
+        }
     }
     private function zenodo_api_request($method, $url, $token, $json = null, $upload_file = null, $accept = "application/json")
     {   // Zenodo REST call; the token goes in the Authorization header only (never in the URL). Returns array(HTTP code, decoded JSON body).

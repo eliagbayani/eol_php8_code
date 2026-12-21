@@ -56,6 +56,14 @@ Rules:
        Association: measurementDeterminedBy
        Occurrence:  sex, lifeStage, reproductiveCondition, establishmentMeans, physiologicalState, bodyPart
      Occurrence basisOfRecord and behavior are left as-is (no archive had values in them as of 2026-11-18).
+  7b. (Dec 21, 2026) Columns named by a term URI: a column of the MoF, occurrence or association table whose term isn't a Darwin Core,
+     Dublin Core, Audubon Core, GBIF or EOL schema field (SCHEMA_NAMESPACES), e.g. the Data Managers' https://www.wikidata.org/entity/Q1759450
+     (Algae, Body Size, Botany Literature) and http://purl.obolibrary.org/obo/UBERON_0000061 (Botany Literature). Rule 7 didn't look at them.
+     A URI value in such a column that is not a `value` term is kept (not blanked: the columns are the Data Managers' own) and listed in the
+     warning-rows report, with the reason: "[field] [URI] ([name]) is in the terms list as [type], not value, but it was kept (column [URI])",
+     or "[field] [URI] is not in the terms list, but it was kept (column [URI])". E.g. Botany Literature: Q1759450 Q3770571 ("polyphenism",
+     a measurement term) on 231 rows. Plain-text values are left as-is, as in rule 7. The run log and the debug report also say, for each such
+     column with values, whether the column's own URI is in the terms list (Q1759450 and UBERON_0000061 aren't, as of Dec 21, 2026).
   8. A MoF row whose occurrenceID is not in the occurrence table is dropped, with its child rows (rule 5).
      Not applied if the archive has no occurrence table.
   9. (Dec 14, 2026) referenceID: an ID that has no citation, i.e. no row in the DwCA's reference table and not in the master sources.tsv,
@@ -124,6 +132,8 @@ Report: resources/neo4j_analyzed/[resource_id]_analyzed_debug_[date].txt, with t
   Orphaned occurrences in the source (deleted)        - count (rule 6)
   Blanked [extension].[field] (URI not in the terms list) - each blanked URI with its number of records (rule 7)
   Kept [extension].[field] (in the terms list, but not as a value term) - (Dec 14, 2026) each such URI, its type(s) and number of records (rule 7)
+  Column [extension].[field], named by a term URI: [URI] (in the terms list as ... / not in the terms list) - (Dec 21, 2026) rule 7b: its records
+                                                        with a value, and each URI value that is not a value term (kept), with its type and records
   MoF rows pointing to a missing occurrence (deleted) - rows and distinct occurrenceIDs (rule 8)
   Removed referenceID: data problem in the source DwCA (the ID is used, but the source has no citation for it)
                                                       - (Dec 14, 2026) each ID removed by rule 9, with its number of rows
@@ -176,6 +186,10 @@ class AnalyzeMoF_API
     // deleted, and reported in the warning-rows report and its summary. GloBI: its 595 such rows (Dec 18, 2026) are kept for the DMs to recode.
     const KEEP_UNDEFINED_ATYPE = array('globi_assoc' => 'GloBI');
     const KEPT_ATYPE_KEY = 'Undefined aType, rows kept (rule for this dataset)'; // its debug-report section
+    // (Dec 21, 2026) rule 7b: a column of the MoF, occurrence or association table whose term is not under one of these is a column named by a
+    // term URI, e.g. the Data Managers' https://www.wikidata.org/entity/Q1759450 and http://purl.obolibrary.org/obo/UBERON_0000061 (see term_named_columns())
+    const SCHEMA_NAMESPACES = array('http://rs.tdwg.org/dwc/terms/', 'http://rs.tdwg.org/ac/terms/', 'http://purl.org/dc/terms/', 'http://purl.org/dc/elements/1.1/',
+                                    'http://eol.org/schema/', 'http://rs.gbif.org/terms/');
 
     function __construct($archive_builder, $resource_id, $archive_path, $frs_options = array(), $options = array())
     {
@@ -259,6 +273,10 @@ class AnalyzeMoF_API
             'occurrence'  => array('sex', 'lifeStage', 'reproductiveCondition', 'establishmentMeans', 'physiologicalState', 'bodyPart'));
         $this->blanked = array();       // "class.field" => array(uri => number of records blanked)
         $this->kept_other_type = array(); // (Dec 14, 2026) "class.field" => array(uri => number of records): in the terms list, but not as a value term; kept
+        // (Dec 21, 2026) rule 7b: the columns named by a term URI (term_named_columns()), and their values that aren't value terms: kept, with a warning
+        $this->term_columns = array();    // class => array(field, as in $rec => the column's term URI)
+        $this->term_col_kept = array();   // "class.field" => array(uri => number of records)
+        $this->term_col_filled = array(); // "class.field" => array('uri' => the column's term URI, 'records' => records with a value in it)
         $this->occ_to_blank = array();  // (Dec 11, 2026) occurrenceID => measurementIDs of its kept MoF rows, for the occurrences rule 7 blanks a value of
         $this->child_parent = array();  // measurementID => parentMeasurementID
         // Rule 8: occurrenceIDs present in the occurrence table; MoF rows pointing to any other occurrenceID are deleted.
@@ -369,6 +387,16 @@ class AnalyzeMoF_API
         foreach($this->kept_other_type as $class_field => $uris) { // (Dec 14, 2026)
             echo "\nKept [$class_field], in the terms list but not as a value term: [".array_sum($uris)."] values, [".count($uris)."] distinct URIs";
             foreach($uris as $uri => $rows) $this->debug["Kept $class_field (in the terms list, but not as a value term)"]["$uri  (" . self::term_types($uri) . "; records: $rows)"] = '';
+        }
+        foreach($this->term_col_filled as $class_field => $c) { // (Dec 21, 2026) rule 7b: the columns named by a term URI that have values
+            $kept = (array) @$this->term_col_kept[$class_field];
+            $in_list = isset($this->eol_term_names[$c['uri']]) ? "in the terms list as " . self::term_type_list($c['uri']) : "not in the terms list";
+            echo "\nColumn [$class_field] (" . $c['uri'] . ", $in_list): [" . number_format($c['records']) . "] records with a value; URIs that are not value terms, kept: ["
+               . number_format(array_sum($kept)) . "] values, [" . count($kept) . "] distinct URIs";
+            $sec = "Column $class_field, named by a term URI: " . $c['uri'] . " ($in_list)";
+            $this->debug[$sec]["records with a value: " . number_format($c['records']) . "; URIs that are not value terms (kept, with a warning): " . number_format(array_sum($kept))] = '';
+            arsort($kept);
+            foreach($kept as $uri => $rows) $this->debug[$sec]["$uri  (" . (self::term_types($uri) ?: 'not in the terms list') . "; records: $rows)"] = '';
         }
         echo "\n";
 
@@ -759,13 +787,45 @@ class AnalyzeMoF_API
             @$this->warning_counts["blanked $class.$field (URI not in the terms list)"]++;
             $why = "blanked $field (URI not in the terms list): $uri";
         }
-        if($class == 'association') $row = array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why);
-        elseif($class == 'occurrence') { // the measurementIDs of its kept MoF rows (Traits.tsv has no occurrenceID), joined with '|'
+        self::write_warning_row(self::warning_row($class, $rec, $why));
+    }
+    private function warning_row($class, $rec, $why)
+    {   // one line of the warning-rows report for a kept row of $class ('mof', 'association' or 'occurrence'), with its warning
+        if($class == 'association') return array('association', @$rec['associationID'], @$rec['occurrenceID'], @$rec['associationType'], @$rec['targetOccurrenceID'], '', $why);
+        if($class == 'occurrence') { // the measurementIDs of its kept MoF rows (Traits.tsv has no occurrenceID), joined with '|'
             $mIDs = (array) @$this->occ_to_blank[(string) @$rec['occurrenceID']];
-            $row = array('occurrence', implode('|', $mIDs), @$rec['occurrenceID'], '', '', '', $why);
+            return array('occurrence', implode('|', $mIDs), @$rec['occurrenceID'], '', '', '', $why);
         }
-        else $row = array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
-        self::write_warning_row($row);
+        return array('MoF', @$rec['measurementID'], @$rec['occurrenceID'], @$rec['measurementType'], @$rec['measurementValue'], @$rec['parentMeasurementID'], $why);
+    }
+    private function term_named_columns($meta)
+    {   /* (Dec 21, 2026) rule 7b: the columns of a table whose term is a URI outside SCHEMA_NAMESPACES, i.e. named by a term, e.g. the
+           Data Managers' https://www.wikidata.org/entity/Q1759450 and http://purl.obolibrary.org/obo/UBERON_0000061 (Botany Literature).
+           Returns array(field, as in $rec (Functions::shorten_record()) => the column's term URI). */
+        $cols = array();
+        foreach($meta->fields as $f) {
+            $term = (string) @$f['term'];
+            if(substr($term, 0, 4) != 'http') continue;
+            foreach(self::SCHEMA_NAMESPACES as $ns) if(strpos($term, $ns) === 0) continue 2;
+            $cols[key(Functions::shorten_record(array($term => '')))] = $term;
+        }
+        return $cols;
+    }
+    private function log_term_column_row($class, $rec, $field, $col_uri, $uri)
+    {   /* (Dec 21, 2026) rule 7b: a URI value, in a column named by a term URI, that is not a value term. It is kept (not blanked as in rule 7:
+           these columns are the Data Managers' own), and the row goes in the warning-rows report: the reason says whether the URI is not in the
+           terms list, or is there as another type. E.g. Botany Literature: Q1759450 https://www.wikidata.org/entity/Q3770571 (polyphenism),
+           a measurement term, on 231 rows. */
+        if(($types = self::term_types($uri)) !== '') {
+            $name = (string) @$this->eol_term_names[$uri];
+            @$this->warning_counts["$class.$field (column $col_uri) has a URI in the terms list, but not as a value term (kept)"]++;
+            $why = "$field $uri" . ($name !== '' ? " ($name)" : '') . " is in the terms list as $types, not value, but it was kept (column $col_uri)";
+        }
+        else {
+            @$this->warning_counts["$class.$field (column $col_uri) has a URI not in the terms list (kept)"]++;
+            $why = "$field $uri is not in the terms list, but it was kept (column $col_uri)";
+        }
+        self::write_warning_row(self::warning_row($class, $rec, $why));
     }
     private function write_warning_row($row)
     {   // one line of the warning-rows report; the file and its column row are made with the first line
@@ -812,6 +872,8 @@ class AnalyzeMoF_API
     private function process_table($meta, $what, $class = false)
     {   echo "\nprocess_table analyze: [$what] [$meta->file_uri]...\n"; $i = 0;
         $modulo = self::progress_modulo($meta->file_uri);
+        if(in_array($class, array('mof', 'occurrence', 'association'), true) && !isset($this->term_columns[$class]))
+            $this->term_columns[$class] = self::term_named_columns($meta); // (Dec 21, 2026) rule 7b
         foreach (new FileIterator($meta->file_uri) as $line => $row) {
             $i++;
             if (($i % $modulo) == 0) echo "\n" . number_format($i) . " - ";
@@ -914,7 +976,7 @@ class AnalyzeMoF_API
             if($what == 'collect_occ') { // 0: occurrenceIDs present in the occurrence table (rule 8)
                 if($oID = @$rec['occurrenceID']) $this->occ_exists[$oID] = '';
                 // (Dec 11, 2026) the occurrences that rule 7 will blank a value of (Dec 14: or keep with a warning): their MoF rows' measurementIDs go in the warning-rows report (log_blanked_row())
-                if($oID) foreach($this->blank_fields['occurrence'] as $field) {
+                if($oID) foreach(array_merge($this->blank_fields['occurrence'], array_keys($this->term_columns['occurrence'] ?? array())) as $field) { // (Dec 21, 2026) + rule 7b's columns
                     $val = trim((string) @$rec[$field]);
                     if(substr($val, 0, 4) == 'http' && !isset($this->eol_term_values[$val])) { $this->occ_to_blank[$oID] = array(); break; }
                 }
@@ -978,6 +1040,16 @@ class AnalyzeMoF_API
                         self::log_blanked_row($class, $rec, $field, $val); // (Dec 11, 2026) every blanked value, with its row, in the warning-rows report
                         $rec[$field] = '';
                     }
+                }
+                // (Dec 21, 2026) Rule 7b: a column named by a term URI (e.g. Q1759450): a URI value that isn't a value term is kept, with a warning
+                foreach($this->term_columns[$class] ?? array() as $field => $col_uri) {
+                    $val = trim((string) @$rec[$field]);
+                    if($val === '') continue;
+                    if(!isset($this->term_col_filled["$class.$field"])) $this->term_col_filled["$class.$field"] = array('uri' => $col_uri, 'records' => 0);
+                    $this->term_col_filled["$class.$field"]['records']++;
+                    if(substr($val, 0, 4) != 'http' || isset($this->eol_term_values[$val])) continue;
+                    @$this->term_col_kept["$class.$field"][$val]++;
+                    self::log_term_column_row($class, $rec, $field, $col_uri, $val);
                 }
 
                 /*

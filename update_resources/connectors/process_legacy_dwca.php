@@ -74,9 +74,11 @@ php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Alga
         5. Taxon.tsv and Traits.tsv (and Occurrences.tsv) are there, with data rows
         6. they are from a finished run: not written after that stamp (a run going on, or one that stopped in step 7), not before the raw download
     - Description: kept as copied from the latest version, without our lines from an earlier processed version; then, before the "auto uploaded by" lines:
+        ————————————————————————————————————————     (Dec 21, 2026: a separator line, 40 em dashes, as in FishBase's description)
         Taxon.tsv and Traits.tsv converted from record: 25298042.
         Source record: https://zenodo.org/records/25298042
-      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (50 MB) and checks 1-3: as upload_dwcaTraits_2Zenodo.
+      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (only when a file is 50 MB or more; decided
+      again on Dec 21, 2026: not always) and checks 1-3: as upload_dwcaTraits_2Zenodo.
     - The draft's ID is saved in TB_files/[concept].zenodo_draft_id (outside [folder], which the job empties). After publishing, our local copy of the
       dataset becomes the new version (downloaded; a .gz is unzipped) and TB_files/[concept].processed_record_id = it: the dataset is "up to date".
     - Which datasets need what: php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}' (also a button in References Maintenance).

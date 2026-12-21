@@ -387,21 +387,25 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($last !== "\n") $n++;
         return max(0, $n - 1);
     }
+    const DM_SEPARATOR = '<p>————————————————————————————————————————</p>'; // (Dec 21, 2026) 40 em dashes (U+2014), as in FishBase's description
     static function dm_converted_lines($file_names, $source)
-    {   /* (Dec 21, 2026) our lines in a processed version's description, e.g.
+    {   /* (Dec 21, 2026) our lines in a processed version's description, after a separator line (as FishBase's), e.g.
+           <p>————————————————————————————————————————</p>
            <p>Taxon.tsv and Traits.tsv converted from record: 25298042.</p>
            <p>Source record: <a href="https://zenodo.org/records/25298042">https://zenodo.org/records/25298042</a></p>
            $file_names: our plain file names (with Occurrences.tsv: "Taxon.tsv, Traits.tsv and Occurrences.tsv converted from ..."). Starts with a newline. */
         $n = array_values($file_names);
         $list = count($n) > 2 ? implode(', ', array_slice($n, 0, -1)) . ' and ' . end($n) : implode(' and ', $n);
         $url = "https://zenodo.org/records/" . (int) $source;
-        return "\n<p>" . htmlspecialchars($list) . " converted from record: " . (int) $source . ".</p>\n<p>Source record: <a href=\"$url\">$url</a></p>";
+        return "\n" . self::DM_SEPARATOR . "\n<p>" . htmlspecialchars($list) . " converted from record: " . (int) $source . ".</p>\n<p>Source record: <a href=\"$url\">$url</a></p>";
     }
     static function put_dm_converted_lines($desc, $block)
     {   /* (Dec 21, 2026) the description of a new processed version: the copied one, without our lines from an earlier processed version
-           ("... converted from record: N.", "Source record: ...", and "How to open the files" with its checksums.sha256 part), then $block before
-           the "auto uploaded by" lines at the bottom (or at the end). The "auto uploaded by" lines (the history) are kept. */
-        $desc = preg_replace('~\s*<p>[^<]*converted from record:\s*\d+\.?\s*</p>~i', '', (string) $desc);
+           (the separator line right before them, "... converted from record: N.", "Source record: ...", and "How to open the files" with its
+           checksums.sha256 part), then $block before the "auto uploaded by" lines at the bottom (or at the end). The "auto uploaded by" lines
+           (the history) are kept, and so is a separator of the dataset's own (one not followed by our line). */
+        $dash = '(?:—|&mdash;|&#8212;|&#x2014;)'; // how Zenodo may store the em dash
+        $desc = preg_replace('~\s*(?:<p>\s*' . $dash . '{10,}\s*</p>\s*)?<p>[^<]*converted from record:\s*\d+\.?\s*</p>~iu', '', (string) $desc);
         $desc = preg_replace('~\s*<p>\s*Source record:.*?</p>~is', '', $desc);
         $desc = preg_replace('~\s*<p><strong>How to open the files</strong></p>.*?reported as <code>OK</code>\.</p>~s', '', $desc);
         $desc = rtrim($desc);

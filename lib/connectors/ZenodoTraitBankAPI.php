@@ -983,7 +983,7 @@ class ZenodoTraitBankAPI
         if (($full = $this->zenodo_record_dates($domain, $record_id, $token)) !== false) {
             if ($full) $metadata['dates'] = $full; else unset($metadata['dates']);
         }
-        else echo "NOTE: Cannot read the Dates of record $record_id in full; using the draft's (single-day dates may be missing)\n";
+        else echo "NOTE: Cannot read the Dates of record $record_id in full (" . self::ZENODO_LOOKUP_TRIES . " tries); using the draft's (single-day dates may be missing)\n";
         // entries still without any date (only possible when the read above failed) would make Zenodo refuse the update: dropped, and named
         if (isset($metadata['dates']) && is_array($metadata['dates'])) {
             $has_date = fn($d) => trim((string) ($d['start'] ?? '')) !== '' || trim((string) ($d['end'] ?? '')) !== '' || trim((string) ($d['date'] ?? '')) !== '';
@@ -1400,8 +1400,16 @@ class ZenodoTraitBankAPI
            The deposit API leaves the date out of single-day entries: FishBase's "Created 2017-09-27" comes back as {"type": "created"},
            so it was dropped as empty, and lost from FishBase's Nov 23, 2026 version (record 24477264). Zenodo's own (InvenioRDM) format
            has it: {"date": "2017-09-27", "type": {"id": "created"}}; a range is "2017-09-27/2018-01-01".
-           Returns false if the record can't be read (then the draft's dates are used, as before). */
-        [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/records/$record_id", $token, null, null, "application/vnd.inveniordm.v1+json");
+           Returns false if the record can't be read (then the draft's dates are used, as before).
+           (Dec 22, 2026) a server error (5xx) or no answer is tried again, up to ZENODO_LOOKUP_TRIES times, 10, 20, 30 s apart, as the
+           latest-version lookup: this read failed once for Cultivation and Use (record 24841395, which had no Dates, so nothing was lost). */
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10;
+        for ($try = 1; ; $try++) {
+            [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/records/$record_id", $token, null, null, "application/vnd.inveniordm.v1+json");
+            if (($code == 200 && isset($res['metadata'])) || ($code >= 400 && $code < 500) || $try >= $tries) break;
+            echo "Zenodo didn't answer (HTTP $code) for the Dates of record $record_id (try $try of $tries): asking again in " . ($wait * $try) . " s...\n";
+            if ($wait) sleep($wait * $try);
+        }
         if ($code != 200 || !isset($res['metadata'])) return false;
         $dates = array();
         foreach ((array) ($res['metadata']['dates'] ?? array()) as $d) {

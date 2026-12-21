@@ -9,6 +9,8 @@ namespace php_active_record;
      sync_zenodo_references (dry run), utility_report_duplicate_identifiers_from_master
    - Changes (the maintenance tools password, TERMS_MTCE_PASSWORD in config/environments/<env>.php, + a confirm box):
      sync_unmappable_identifiers_with_datasets, sync_zenodo_references, upload_file_toZenodo ("publish": 1)
+   - (Dec 21, 2026) [Check all processed datasets]: under each "upload" command, [Run task: upload_DMTraits_2Zenodo] (the password + a confirm box) runs exactly
+     that command (process_legacy_dwca.php, in update_resources/connectors): a DRAFT of the dataset's new version on Zenodo, never published from this page.
    - Data Manager files ([Browse File]): preview, then apply:
      update_master_references_with_datamanager_supplied_file_of_unmappable_identifiers, fix_duplicate_issue_in_master_references
    For now this page runs only on the Mac (local), not on eol-archive (editors.eol.org): see the check below. The command line works everywhere.
@@ -113,6 +115,24 @@ function redownload_boxes($items)
             . "<input type='submit' value='Re-download' title='Downloads " . h($title) . " again from Zenodo'>, does exactly the same."
             . "<span class='wait'> Downloading " . h($title) . " from Zenodo. This can take a few minutes<span class='dots' aria-hidden='true'><span>.</span><span>.</span><span>.</span></span></span></form>";
     return $h;
+}
+function dm_upload_cmd($cid, $title, $folder, $source, $publish = false)
+{   // (Dec 21, 2026) the upload command of a Data Managers' dataset, as ZenodoTraitBankAPI::check_processed_TraitBank_datasets() prints it ('upload_cmd');
+    // returns array(the command line, its JSON). The task itself checks everything again (group, title, folder, latest record, processed_record_id).
+    $json = '{"task": "upload_DMTraits_2Zenodo", "name": "' . str_replace(array('"', "'", '\\'), '', $title) . '", "folder": "' . $folder . '", "source_record": ' . (int) $source
+          . ($publish ? ', "publish": 1' : '') . '}';
+    return array("php process_legacy_dwca.php _ '$json'", $json);
+}
+function dm_upload_box($x)
+{   /* (Dec 21, 2026) one "upload" dataset of [Check all processed datasets]: its command with [Copy], and under it [Run task: upload_DMTraits_2Zenodo],
+       which runs exactly that command (action 'dm_draft'): a draft on Zenodo, not published. As [Re-download], but it writes to Zenodo, so: password + confirm. */
+    $title = $x['title'] ?? '';
+    return "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($x['upload_cmd']) . "</code></div>"
+         . change_form('dm_draft', 'Run task: upload_DMTraits_2Zenodo',
+               "Make a DRAFT of a new version of \"$title\" on Zenodo, with our processed files (made from record {$x['latest']})?\n\n"
+             . "It is NOT published: you review the draft on Zenodo first, then publish it with the command shown after this.",
+               array('concept_id' => $x['concept_id'] ?? '', 'folder' => $x['folder'] ?? '', 'source_record' => $x['latest'] ?? ''),
+               "Or click this button for <b>" . h($title) . "</b> (does exactly the same): ");
 }
 function community_dataset($concept_id)
 {   // (Dec 17, 2026) the title of a dataset of the traitbank community that our pipeline downloads (from TB_files/TraitBank_datasets.csv, as last saved
@@ -299,8 +319,9 @@ if($action == 'processed') {
             $ups = array_filter($todo, fn($x) => $x['status'] == 'upload');
             if($ups) {
                 $out .= "<p><b>upload:</b> run in the container, in <code>update_resources/connectors</code>. It makes a draft on Zenodo for review; "
-                      . "then run the same command with <code>, \"publish\": 1</code> added before the last <code>}</code> (the draft is published, nothing is uploaded again).</p>";
-                foreach($ups as $x) $out .= "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($x['upload_cmd']) . "</code></div>";
+                      . "then run the same command with <code>, \"publish\": 1</code> added before the last <code>}</code> (the draft is published, nothing is uploaded again).<br>"
+                      . "Or click [Run task: upload_DMTraits_2Zenodo] under a command (the maintenance tools password): it runs that same command and makes the draft. Publishing stays on the command line.</p>";
+                foreach($ups as $x) $out .= dm_upload_box($x);
             }
         }
         $out .= "<p><small>Up to date: the last \"auto uploaded by\" line of Zenodo's latest version is <code>TraitBank Maintenance</code>'s and names that same record.
@@ -410,6 +431,36 @@ elseif($action == 'publish') {
         [$ret, $log] = run_task(array('task' => 'upload_file_toZenodo', 'concept_id' => REF_CONCEPT_ID, 'publish' => 1));
         if($ret && !empty($ret['published'])) $out .= "<p class='good'><b>Published: record " . h($ret['record_id']) . "</b> -- <a href='" . h($zenodo_url) . "' target='_blank'>see it on Zenodo</a></p>";
         else $out .= "<p class='bad'><b>Nothing was published.</b> See the log (e.g. Zenodo has changes we must take in first, or the file is identical).</p>";
+        $out .= log_box($log, true);
+    }
+}
+elseif($action == 'dm_draft') {
+    // (Dec 21, 2026) [Run task: upload_DMTraits_2Zenodo], under each "upload" command of [Check all processed datasets]: runs exactly dm_upload_cmd()
+    // (= that command) in update_resources/connectors. A draft only: never "publish" from this page. The task exits on any error, so it runs as a command, not in-process.
+    $cid    = preg_replace('/\D/', '', (string) ($_POST['concept_id'] ?? ''));
+    $source = preg_replace('/\D/', '', (string) ($_POST['source_record'] ?? ''));
+    $folder = (string) ($_POST['folder'] ?? '');
+    $title  = $cid !== '' ? community_dataset($cid) : null;
+    if($title === null || $source === '' || !preg_match('/^' . $cid . '_[A-Za-z0-9_-]+_TraitBank$/', $folder))
+        $out .= "<p class='bad'>Not a dataset that can be uploaded from here [" . h("$cid $folder") . "]. Run [Check all processed datasets] again. Nothing was uploaded.</p>";
+    elseif(password_ok($out)) {
+        set_time_limit(0);
+        [$line, $json] = dm_upload_cmd($cid, $title, $folder, $source);
+        $cmd = "cd " . escapeshellarg(dirname(__FILE__) . "/../../update_resources/connectors") . " && " . escapeshellarg(PHP_BINDIR . "/php")
+             . " process_legacy_dwca.php _ " . escapeshellarg($json) . " 2>&1";
+        $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", (string) shell_exec($cmd))));
+        $out .= "<p>Ran: <code>" . h($line) . "</code></p>";
+        [$pub_line] = dm_upload_cmd($cid, $title, $folder, $source, true);
+        $pub_box = "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($pub_line) . "</code></div>";
+        if(preg_match('~(?:Draft ready for review, NOT published|already has these exact files, not published): (https://\S+)~', $log, $m))
+            $out .= "<p class='good'><b>Draft made on Zenodo, not published:</b> " . h($title) . ", our processed files from record " . h($source)
+                  . ". <a href='" . h($m[1]) . "' target='_blank'>Review the draft on Zenodo</a></p>"
+                  . "<p>When it looks right, publish it (nothing is uploaded again; this can't be undone). Run in the container, in <code>update_resources/connectors</code>:</p>" . $pub_box;
+        elseif(strpos($log, 'Nothing to do') !== false)
+            $out .= "<p class='good'><b>Nothing to do:</b> the latest version of " . h($title) . " on Zenodo is our processed version already. Nothing was uploaded.</p>";
+        elseif(preg_match('/The draft \d+ of an earlier run was published on Zenodo \(record (\d+)\)/', $log, $m))
+            $out .= "<p class='good'><b>Already published:</b> the draft of an earlier run is record " . h($m[1]) . " on Zenodo; our local copy was updated. Nothing was uploaded.</p>";
+        else $out .= "<p class='bad'><b>No draft was made.</b> See the log (the reason is near its end).</p>";
         $out .= log_box($log, true);
     }
 }

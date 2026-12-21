@@ -76,6 +76,13 @@ php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "227
       The new version's description gets "-(auto uploaded by References Maintenance MM-DD-YYYY)-" at the bottom (earlier such lines are kept).
 php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "22776838", "publish": 1}'    //same, but publish now -- CANNOT be undone
     - Same as above, but publishes the new version right away. A published Zenodo version can never be deleted.
+    - (Dec 21, 2026) When Zenodo is slow: it can make the new-version draft and still answer with an error, and its list of drafts can show
+      the draft late. The upload now looks for the draft (or asks for it again) for about 2 minutes before it stops. If it stops anyway,
+      Zenodo may have left an untouched draft: just run the same command again, it reuses that draft.
+      (On Dec 21 the TreatmentBank citations were applied from the References Maintenance page, the upload stopped this way, and the
+      master was published by running this command: record 25482241.)
+      On the page, a file applied with "publish" whose upload stopped now shows in red ("Applied to our master, but NOT published on Zenodo")
+      with the reason; [Publish our master to Zenodo] then publishes it. The page saves the log of each change in Reference_maintenance/logs/.
 
 unmappable_file="/Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/unmappable_identifiers_oct28_2026.tsv"
 unmappable_file="/Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/mapping_nov6_2026.tsv"

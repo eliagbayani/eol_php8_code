@@ -42,6 +42,7 @@ $download_re  = array( // the only files [Download] serves, all in the resources
     '/^(sources|references)_22776838_(replaced_citations|removed_duplicates|zenodo_sync)_[\d_-]+\.tsv$/',
     '/^sources_22776838_dm_result_\d{8}_\d{6}\.tsv$/', // (Dec 1, 2026) the result of a Data Manager's file, to give back to her
     '/^unmappable_identifiers\.tsv$/',
+    '/^(dm_apply|publish|zenodo_changes_apply|missing_apply)_\d{8}_\d{6}\.log$/', // (Dec 21, 2026) the saved log of a change (run_task)
 );
 // (Dec 21, 2026) the largest Data Manager file the page takes, in MB (was 20 MB, from the page's first version: not a technical limit).
 // 50 MB takes e.g. TreatmentBank's Sources.tsv (46.6 MB, 124,910 rows; its preview takes about 1 second). The servers allow 2000 MB (php.ini of
@@ -65,7 +66,7 @@ function is_downloadable($name) { foreach($GLOBALS['download_re'] as $re) if(pre
 function report_path($name)
 {   // (Dec 8, 2026) where a report file is: sources_history/, unmappable_history/, else the resources folder (e.g. unmappable_identifiers.tsv). null if none.
     // $name is a plain file name that passed is_downloadable(), never a path
-    foreach(array('sources_history/', 'unmappable_history/', '') as $sub) if(is_file($GLOBALS['res_dir'] . $sub . $name)) return $GLOBALS['res_dir'] . $sub . $name;
+    foreach(array('sources_history/', 'unmappable_history/', 'Reference_maintenance/logs/', '') as $sub) if(is_file($GLOBALS['res_dir'] . $sub . $name)) return $GLOBALS['res_dir'] . $sub . $name;
     return null;
 }
 
@@ -73,7 +74,7 @@ function report_path($name)
 if(isset($_GET['download'])) {
     $name = (string) $_GET['download'];
     if(!is_downloadable($name) || !($path = report_path($name))) { http_response_code(404); exit("Not found"); }
-    header('Content-Type: text/tab-separated-values; charset=utf-8');
+    header('Content-Type: ' . (preg_match('/\.log$/', $name) ? 'text/plain' : 'text/tab-separated-values') . '; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $name . '"');
     header('Content-Length: ' . filesize($path));
     readfile($path);
@@ -81,8 +82,10 @@ if(isset($_GET['download'])) {
 }
 
 function h($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
-function run_task($param)
+function run_task($param, $log_name = '')
 {   // runs a do_reference_mtce.php task in-process; returns array(result, the printed output as plain text)
+    // (Dec 21, 2026) $log_name, e.g. 'dm_apply': the log is also saved, as Reference_maintenance/logs/<log_name>_<date>.log, so the reason
+    // of a failure is kept after the page is closed (on Dec 21 an upload to Zenodo stopped, and its reason was only on the page)
     set_time_limit(0);
     $class = $GLOBALS['api_class'];
     ob_start();
@@ -90,7 +93,23 @@ function run_task($param)
     catch(\Throwable $e) { $ret = false; echo "\nERROR: " . $e->getMessage() . "\n"; }
     $log = ob_get_clean();
     $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", $log)));
+    if($log_name !== '') {
+        $dir = $GLOBALS['res_dir'] . "Reference_maintenance/logs/";
+        if(!is_dir($dir)) @mkdir($dir, 0777, true);
+        $name = $log_name . "_" . date("Ymd_His") . ".log";
+        if(@file_put_contents($dir . $name, $log . "\n") !== false) $log .= "\n\nThis log is saved as [$name]";
+    }
     return array($ret, $log);
+}
+function zenodo_failure($log)
+{   // (Dec 21, 2026) the log lines that say why an upload to Zenodo stopped, for the page
+    preg_match_all('/^\s*((?:ERROR|STOP|NOTE: Zenodo may|Zenodo could not|No open draft|Cannot (?:get|list))\b.*)$/m', $log, $m);
+    return $m[1] ? "<br>Why: <code>" . implode("</code><br><code>", array_map(fn($x) => h($x), array_unique($m[1]))) . "</code>" : '';
+}
+function saved_log_link($log)
+{   // (Dec 21, 2026) [Download] for the saved log named at the end of $log, if any
+    return preg_match('/This log is saved as \[([^\]]+)\]$/', $log, $m) && is_downloadable($m[1]) && report_path($m[1])
+         ? "<p>Log: " . h($m[1]) . " <a class='button' href='main.php?download=" . rawurlencode($m[1]) . "'>Download</a></p>" : '';
 }
 function command_boxes($text)
 {   // each "php ..." command line in $text, in its own box with a [Copy] button (to paste on the command line,
@@ -415,27 +434,27 @@ elseif($action == 'duplicates') {
 // ---------- changes: password + confirm ----------
 elseif($action == 'missing_apply') {
     if(password_ok($out)) {
-        [$ret, $log] = run_task(array('task' => 'sync_unmappable_identifiers_with_datasets', 'crossref_YN' => empty($_POST['crossref']) ? 0 : 1));
+        [$ret, $log] = run_task(array('task' => 'sync_unmappable_identifiers_with_datasets', 'crossref_YN' => empty($_POST['crossref']) ? 0 : 1), 'missing_apply');
         if($ret === false || $ret === null) $out .= "<p class='bad'><b>The update could not run.</b> See the log.</p>";
         else $out .= "<p class='good'><b>Done:</b> " . number_format($ret['added']) . " ID(s) added to the unmappable list, " . number_format($ret['to_master'])
                    . " added to the master (CrossRef), " . number_format($ret['removed_in_master'] + $ret['removed_not_cited']) . " removed.</p>"
                    . ids_table($ret['ids'] ?? array());
-        $out .= files_in_log($log) . log_box($log);
+        $out .= files_in_log($log) . saved_log_link($log) . log_box($log);
     }
 }
 elseif($action == 'zenodo_changes_apply') {
     if(password_ok($out)) {
-        [$ret, $log] = run_task(array('task' => 'sync_zenodo_references'));
+        [$ret, $log] = run_task(array('task' => 'sync_zenodo_references'), 'zenodo_changes_apply');
         $out .= $ret ? "<p class='good'><b>Done:</b> Zenodo's changes were applied to our master.</p>" : "<p class='bad'><b>Nothing was applied.</b> See the log.</p>";
-        $out .= files_in_log($log) . log_box($log);
+        $out .= files_in_log($log) . saved_log_link($log) . log_box($log);
     }
 }
 elseif($action == 'publish') {
     if(password_ok($out)) {
-        [$ret, $log] = run_task(array('task' => 'upload_file_toZenodo', 'concept_id' => REF_CONCEPT_ID, 'publish' => 1));
+        [$ret, $log] = run_task(array('task' => 'upload_file_toZenodo', 'concept_id' => REF_CONCEPT_ID, 'publish' => 1), 'publish');
         if($ret && !empty($ret['published'])) $out .= "<p class='good'><b>Published: record " . h($ret['record_id']) . "</b> -- <a href='" . h($zenodo_url) . "' target='_blank'>see it on Zenodo</a></p>";
-        else $out .= "<p class='bad'><b>Nothing was published.</b> See the log (e.g. Zenodo has changes we must take in first, or the file is identical).</p>";
-        $out .= log_box($log, true);
+        else $out .= "<p class='bad'><b>Nothing was published.</b> See the log (e.g. Zenodo has changes we must take in first, or the file is identical)." . zenodo_failure($log) . "</p>";
+        $out .= saved_log_link($log) . log_box($log, true);
     }
 }
 elseif($action == 'dm_draft') {
@@ -514,15 +533,23 @@ elseif($action == 'dm_apply') {
         $opts = array(); foreach($dm_kinds[$kind]['options'] as $k => $label) if(!empty($_POST[$k])) $opts[$k] = 1;
         $param = array_merge(array('task' => $dm_kinds[$kind]['task'], 'file' => $upload_dir . $saved), $opts);
         if(empty($opts['no_upload_YN'])) $param['publish'] = 1;
-        [$ret, $log] = run_task($param);
+        [$ret, $log] = run_task($param, 'dm_apply');
         $out .= "<p>File: [" . h($saved) . "]</p>";
-        $out .= $ret ? "<p class='good'><b>Done:</b> " . h(json_encode($ret)) . "</p>" : "<p class='bad'><b>Nothing was applied.</b> See the log.</p>";
+        // (Dec 21, 2026) "Apply and publish": our master changed, but Zenodo didn't get it -> say so in red, not "Done" (on Dec 21 the
+        // TreatmentBank citations were applied, the upload stopped at Zenodo, and the page said "Done")
+        $changed = $ret && (($ret['added'] ?? 0) + ($ret['replaced'] ?? 0) + ($ret['deleted'] ?? 0)) > 0;
+        $up = $ret['uploaded'] ?? false;
+        if($changed && !empty($param['publish']) && !(is_array($up) && !empty($up['published'])))
+            $out .= "<p class='bad'><b>Applied to our master, but NOT published on Zenodo:</b> " . h(json_encode($ret)) . zenodo_failure($log)
+                  . "<br>Our master has the changes (a backup was made first). To publish it, use [Publish our master to Zenodo] above:"
+                  . " it reuses a draft Zenodo may have left. Don't apply this file again.</p>";
+        else $out .= $ret ? "<p class='good'><b>Done:</b> " . h(json_encode($ret)) . "</p>" : "<p class='bad'><b>Nothing was applied.</b> See the log.</p>";
         // (Dec 1, 2026) the result of her file, row by row, to send back to the Data Manager
         if(preg_match('/Result for the Data Manager \(([^)]*)\): \[[^\]]*\/(sources_22776838_dm_result_\d{8}_\d{6}\.tsv)\]/', $log, $m) && report_path($m[2]))
             $out .= "<p><b>Result for the Data Manager</b>: one row per row of her file, with what happened to it (" . h($m[1]) . "). "
                   . "<a class='button' href='main.php?download=" . rawurlencode($m[2]) . "'>Download</a> for the Data Manager<br>"
                   . "<small>" . h($m[2]) . ". Columns: identifier, citation (as in her file), result, note.</small></p>";
-        $out .= files_in_log($log) . log_box($log, true);
+        $out .= files_in_log($log) . saved_log_link($log) . log_box($log, true);
     }
 }
 

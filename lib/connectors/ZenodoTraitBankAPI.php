@@ -49,6 +49,10 @@ class ZenodoTraitBankAPI
     const GITHUB_COPY_FOLDER = '/Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/';
 
     public $last_upload_status = ''; // set by upload_new_version_to_zenodo(): draft, published, dry_run, unchanged or error
+    // (Dec 21, 2026) a new-version draft Zenodo has just made can be slow to show: it is looked for (or asked for) up to ZENODO_DRAFT_TRIES
+    // times, $zenodo_wait_seconds apart (about 2 minutes in all). Tests can set $zenodo_wait_seconds to 0.
+    const ZENODO_DRAFT_TRIES = 12;
+    public $zenodo_wait_seconds = 10;
 
     function __construct($folder = null, $query = null)
     {
@@ -823,7 +827,9 @@ class ZenodoTraitBankAPI
                           would be done; no draft is made and nothing is uploaded. Returns array('dry_run' => true, ...).
         Returns array('draft_id', 'draft_url', 'published', 'record_id', 'doi'), or false.
         $this->last_upload_status says why: 'draft', 'published', 'dry_run', 'unchanged' (Zenodo already has this exact file; not an error)
-        or 'error'. If something fails before publishing, the new draft is discarded, so a leftover draft won't block the next run. */
+        or 'error'. If something fails before publishing, the new draft is discarded, so a leftover draft won't block the next run.
+        (Dec 21, 2026) If Zenodo's answer to "new version" is an error, or the new draft can't be read, the draft (if Zenodo made one) can't
+        be discarded: it is left, and the next run reuses it (see find_untouched_zenodo_draft()). Both are tried for about 2 minutes first. */
         $this->last_upload_status = 'error';
         $publish  = !empty($options['publish']);
         $filename = $options['filename'] ?? basename($local_file);
@@ -889,12 +895,25 @@ class ZenodoTraitBankAPI
             if (!$draft_url && @$res['id'] && $res['id'] != $record_id) $draft_url = "$domain/api/deposit/depositions/" . $res['id']; // in case the draft itself is returned
         }
         else { // e.g. an open draft is left from an earlier run (Zenodo can create the draft and still answer with an error) -> reuse it, if untouched
+            // (Dec 21, 2026) and look a few times: a draft Zenodo has just made can take a while to show in its list of drafts
             echo "Zenodo could not create a new version (HTTP $code): " . $this->zenodo_error_message($res) . "\nLooking for an open draft of this dataset...\n";
-            if (!($draft_url = $this->find_untouched_zenodo_draft($domain, $token, $concept_id, $latest))) { echo "ERROR: Cannot create a new version. Nothing was uploaded.\n"; return false; }
+            if (!($draft_url = $this->find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, self::ZENODO_DRAFT_TRIES))) {
+                echo "ERROR: Cannot create a new version. Nothing was uploaded.\n" . self::leftover_draft_note($domain);
+                return false;
+            }
         }
-        if (!$draft_url) { echo "ERROR: Zenodo did not return the new draft\n"; return false; }
-        [$code, $draft] = $this->zenodo_api_request('GET', $draft_url, $token);
-        if ($code != 200 || empty($draft['id']) || $draft['id'] == $record_id) { echo "ERROR: Cannot get the new draft (HTTP $code): " . $this->zenodo_error_message($draft) . "\n"; return false; }
+        if (!$draft_url) { echo "ERROR: Zenodo did not return the new draft\n" . self::leftover_draft_note($domain); return false; }
+        // (Dec 21, 2026) the new draft, asked again a few times: Zenodo can be slow to serve a draft it has just made
+        for ($try = 1; ; $try++) {
+            [$code, $draft] = $this->zenodo_api_request('GET', $draft_url, $token);
+            if (($code == 200 && !empty($draft['id']) && $draft['id'] != $record_id) || $try >= self::ZENODO_DRAFT_TRIES) break;
+            echo "Cannot get the new draft yet (HTTP $code), asking again in " . $this->zenodo_wait_seconds . " s (try $try of " . self::ZENODO_DRAFT_TRIES . ")...\n";
+            if ($this->zenodo_wait_seconds) sleep($this->zenodo_wait_seconds);
+        }
+        if ($code != 200 || empty($draft['id']) || $draft['id'] == $record_id) {
+            echo "ERROR: Cannot get the new draft (HTTP $code): " . $this->zenodo_error_message($draft) . "\nNothing was uploaded.\n" . self::leftover_draft_note($domain);
+            return false;
+        }
         $draft_id = $draft['id'];
         $html     = $draft['links']['html'] ?? "$domain/deposit/$draft_id";
         echo "New version draft: $draft_id\n";
@@ -1318,12 +1337,21 @@ class ZenodoTraitBankAPI
         $last = self::last_auto_upload_line($description);
         return $last !== null && $last['tool'] === self::DM_ZENODO_TOOL && $last['record'] !== '' && $last['record'] === (string) $record_id;
     }
-    private function find_untouched_zenodo_draft($domain, $token, $concept_id, $latest)
+    private function find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, $tries = 1)
     {   // the open (unpublished) draft of $concept_id in our Zenodo account, only if nobody has changed its files yet,
         // i.e. it has exactly the files of the latest published version ($latest from get_zenodo_info_using_conceptID()). Returns its API url, or false.
-        [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions?status=draft&sort=mostrecent&size=100", $token);
+        // (Dec 21, 2026) $tries: how many times to look while none is listed (or the list can't be read), $this->zenodo_wait_seconds apart:
+        // a draft Zenodo has just made can take a while to show in the list. On Dec 21 a "new version" request took about 50 s; the draft
+        // it made wasn't found at once, so the master was not uploaded and the draft was left (it was reused by the next run).
+        for ($try = 1; ; $try++) {
+            [$code, $res] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions?status=draft&sort=mostrecent&size=100", $token);
+            $drafts = ($code == 200 && is_array($res)) ? array_values(array_filter($res, fn($d) => (string) ($d['conceptrecid'] ?? '') === (string) $concept_id && empty($d['submitted']))) : array();
+            if ($drafts || $try >= $tries) break;
+            echo ($code == 200 && is_array($res) ? "No open draft of [$concept_id] listed yet" : "Cannot list our Zenodo drafts yet (HTTP $code)")
+               . ", looking again in " . $this->zenodo_wait_seconds . " s (try $try of $tries)...\n";
+            if ($this->zenodo_wait_seconds) sleep($this->zenodo_wait_seconds);
+        }
         if ($code != 200 || !is_array($res)) { echo "Cannot list our Zenodo drafts (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; return false; }
-        $drafts = array_values(array_filter($res, fn($d) => (string) ($d['conceptrecid'] ?? '') === (string) $concept_id && empty($d['submitted'])));
         if (!$drafts) { echo "No open draft of [$concept_id] found.\n"; return false; }
         if (count($drafts) > 1) { echo "More than one open draft of [$concept_id]: " . implode(', ', array_column($drafts, 'id')) . ". Discard the extra ones on Zenodo.\n"; return false; }
         $url = $drafts[0]['links']['self'] ?? "$domain/api/deposit/depositions/{$drafts[0]['id']}";
@@ -1337,6 +1365,12 @@ class ZenodoTraitBankAPI
         if ($have !== $want) { echo "The open draft {$d['id']} has been changed (its files differ from the latest version), so it was not touched: $html\nFinish or discard it on Zenodo, then run again.\n"; return false; }
         echo "Reusing the open draft {$d['id']}, unchanged since it was created ({$d['created']}): $html\n";
         return $url;
+    }
+    private static function leftover_draft_note($domain)
+    {   // (Dec 21, 2026) after a failed "new version": Zenodo may have made the draft anyway. It isn't a problem: the next run finds it
+        // and reuses it, as long as nobody has changed its files.
+        return "NOTE: Zenodo may have made a new-version draft anyway (see $domain/me/uploads). Leave it: the next run reuses it, "
+             . "if its files are still those of the latest version. Run the same command again.\n";
     }
     private function zenodo_record_dates($domain, $record_id, $token)
     {   /* (Dec 1, 2026) the Dates of a published record, complete, in the deposit API's form: array(array('start', 'end', 'type'[, 'description'])).

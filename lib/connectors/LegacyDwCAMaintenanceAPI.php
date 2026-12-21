@@ -234,10 +234,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(($expected = $this->get_dataset_folder_name($concept, $title) . '_TraitBank') !== $folder) exit("\nERROR: [$concept] \"$title\"'s folder is [$expected], not [$folder]. Nothing was uploaded.\n");
         if((string) $meta['id'] !== (string) $latest['id']) exit("\nERROR: Zenodo gave two different latest versions of [$concept] ({$latest['id']} and {$meta['id']}); try again in a minute. Nothing was uploaded.\n");
         if(self::version_is_ours($meta['description'], $latest['id'])) {
-            if(!$dry_run && is_file($draft_file) && trim(file_get_contents($draft_file)) === (string) $latest['id']) { // (Dec 21, 2026) our draft, published on Zenodo by hand
-                @unlink($draft_file);
-                echo "\nOur draft {$latest['id']} was published on Zenodo (by hand): finishing it here.\n";
-                return self::dm_after_publish($concept, $title, (string) $latest['id'], (string) $latest['id']);
+            /* (Dec 21, 2026) finished here when our local copy isn't that version yet: our draft published on Zenodo by hand, or a publish run
+               that stopped after publishing (Corals, record 25491367: Zenodo answered 504 to the download that makes our local copy that version) */
+            $id = (string) $latest['id'];
+            $by_hand = is_file($draft_file) && trim(file_get_contents($draft_file)) === $id;
+            $local = trim((string) @file_get_contents("$tb/$concept.record_id")); $processed = trim((string) @file_get_contents("$tb/$concept.processed_record_id"));
+            if($by_hand || $local !== $id || $processed !== $id) {
+                $why = $by_hand ? "our draft $id was published on Zenodo (by hand)"
+                                : "the latest version (record $id) is ours, but our local copy isn't that version yet (record_id " . ($local ?: 'none') . ", processed_record_id " . ($processed ?: 'none') . ")";
+                if($dry_run) { echo "\nDRY RUN, nothing was changed: $why. A run without \"dry_run\" finishes it: our local copy becomes record $id.\n" . $this->zenodo_record_links($id, $concept); return array('dry_run' => true); }
+                if($by_hand) @unlink($draft_file);
+                echo "\n" . ucfirst($why) . ": finishing it here.\n";
+                return self::dm_after_publish($concept, $title, $id, $by_hand ? $id : '');
             }
             echo "\nNothing to do: the latest version of [$concept] \"$title\" (record {$latest['id']}) is our processed version already.\n" . $this->zenodo_record_links($latest['id'], $concept);
             return array('ours' => true, 'record_id' => $latest['id']);
@@ -421,10 +429,25 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\nOur local copy of [$concept] \"$title\" becomes record $record_id:\n";
         $this->zenodo_folder = 'TB_files';
         $this->get_zenodo_info_using_conceptID($concept, 0); // fresh, so do_zenodo_stuff() below doesn't use a cached older version
+        echo "(If this download stops, run the same command again: it finishes this step.)\n"; // (Dec 21, 2026) see upload_DMTraits_2Zenodo()
         $this->do_zenodo_stuff($concept);                    // note: exits on a fatal download error
-        file_put_contents(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/$concept.processed_record_id", $record_id);
+        // (Dec 21, 2026) processed_record_id only if our processed files are the very files of that version (also when this step is finished
+        // by a later run, after which the processed files could have been made again)
+        $tb = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files"; $name = $this->get_dataset_folder_name($concept, $title);
+        $differ = array();
+        foreach(self::DM_FILES as $n) {
+            if(!is_file($mine = "$tb/{$name}_TraitBank/input_files/$n")) continue;
+            $got = self::find_file_ci("$tb/$name/input_files", $n);
+            if($got === null || md5_file("$tb/$name/input_files/$got") !== md5_file($mine)) $differ[] = $n;
+        }
+        if($differ) {
+            echo "WARNING: our processed files in [{$name}_TraitBank/input_files/] are not the files of record $record_id: [" . implode('], [', $differ) . "]. "
+               . "[$concept.processed_record_id] not changed: run the dataset's Jenkins job, which processes record $record_id.\n" . $this->zenodo_record_links($record_id, $concept);
+            return array('published' => true, 'record_id' => $record_id, 'processed_differ' => $differ);
+        }
+        file_put_contents("$tb/$concept.processed_record_id", $record_id);
         // (Dec 21, 2026) the run ends with clickable links to the new version (zenodo_record_links())
-        echo "[$concept.processed_record_id] = $record_id. Up to date: the latest version of \"$title\" is ours.\n" . $this->zenodo_record_links($record_id, $concept);
+        echo "Our processed files are that version's files. [$concept.processed_record_id] = $record_id. Up to date: the latest version of \"$title\" is ours.\n" . $this->zenodo_record_links($record_id, $concept);
         return array('published' => true, 'record_id' => $record_id);
     }
     private function find_from_dwca_record($title)

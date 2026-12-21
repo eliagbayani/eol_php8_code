@@ -1488,7 +1488,22 @@ class ZenodoTraitBankAPI
         return $msg;
     }
     protected function download_url_to_file($url, $dest) // protected: also used by ReferenceMaintenanceAPI::compare_master_with_zenodo()
-    {   // download to a .part file first, so an interrupted download is never mistaken for a complete file
+    {   /* (Dec 21, 2026) a server error (5xx, e.g. Zenodo's "504 Gateway Timeout") or no answer (HTTP 0) is tried again, up to
+           ZENODO_LOOKUP_TRIES times, waiting 1x, 2x, 3x $zenodo_wait_seconds in between (10, 20, 30 s): a 504 for a moment stopped Corals'
+           local copy right after its version was published. A 4xx answer (e.g. 404, 403) is not tried again. */
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10;
+        for ($try = 1; ; $try++) {
+            $status = $this->download_url_to_file_once($url, $dest);
+            if ($status === true) return true;
+            if ($status === false || ($status >= 400 && $status < 500) || $try >= $tries) return false;
+            $what = preg_match('~/files/([^/?]+)~', $url, $m) ? $m[1] : $url; // e.g. Traits.tsv
+            echo "Zenodo didn't answer (HTTP $status) for [$what] (try $try of $tries): asking again in " . ($wait * $try) . " s...\n";
+            if ($wait) sleep($wait * $try);
+        }
+    }
+    private function download_url_to_file_once($url, $dest)
+    {   // download to a .part file first, so an interrupted download is never mistaken for a complete file.
+        // Returns true, the HTTP status of a failed download (0: no answer), or false when the file can't be written
         $part = $dest . ".part";
         if (!($fp = fopen($part, "w"))) {
             echo "Cannot write to [$part]\n";
@@ -1512,7 +1527,7 @@ class ZenodoTraitBankAPI
         if (!$ok || $status !== 200) {
             if (is_file($part)) unlink($part);
             echo "Download failed (HTTP $status) [$url]: $error\n";
-            return false;
+            return (int) $status;
         }
         return rename($part, $dest);
     }

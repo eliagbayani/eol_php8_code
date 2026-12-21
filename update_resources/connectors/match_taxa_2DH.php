@@ -20,6 +20,10 @@ Orthographic variants (24Nov2026): a taxon of those ranks still unmatched is mat
 that passes the rank and ancestry tests (best: accepted > synonym, same rank, same Ancestry Index group; a tie stays unmatched).
 taxonMap 'auto', taxonRemarks "orthographic variant of [DH name]". DH stems are cached in tbHierarchyV092_stemmed.tsv, built once next to the DH file. "AncestryIndexVer" is not used; the Ancestry Index is always the 'new' one.
 
+The STATS block at the end of the log is also saved as a text file (Dec 22, 2026), in the dataset's neo4j_analyzed/ folder (next to analyze_MoF's reports):
+  TB_dwca:     TB_files/23072351_Corals_TraitBank/neo4j_analyzed/23072351_Corals_name_matching_stats_YYYY-MM-DD.txt
+  legacy_dwca: TB_files_from_DwCA/FishBase_TraitBank/neo4j_analyzed/fishbase_name_matching_stats_YYYY-MM-DD.txt
+
 These ff. workspaces work together:
 - generate_higherClassification_8.code-workspace
 - DHConnLib_8.code-workspace

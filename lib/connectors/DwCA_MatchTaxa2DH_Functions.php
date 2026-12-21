@@ -159,6 +159,7 @@ class DwCA_MatchTaxa2DH_Functions
         $Total_syn_assignment = @$this->debug['Total syn assignment'];
 
 
+        ob_start(); // (Dec 22, 2026) the STATS block is also saved as a file, see write_name_matching_stats()
         echo "\n\n----------STATS----------[".date('D Y-m-d h:i:s A')."]";
         echo "\nA. No canonical match: [" . number_format(count(@$this->debug['No canonical match'] ?? array())) . "]";
         echo "\nB. Has canonical match: [" . number_format(@$this->debug['Has canonical match'] ?? 0) . "]";
@@ -242,6 +243,9 @@ class DwCA_MatchTaxa2DH_Functions
         }
         // */
         echo "\n----------STATS end----------\n";
+        $stats = (string) ob_get_clean();
+        echo $stats; // the log is as before
+        self::write_name_matching_stats($stats);
 
         /*
         echo "\n*With EOLid but not matched: [" . number_format($With_EOLid_but_not_matched) . "] (a subset of B2)";
@@ -310,6 +314,22 @@ class DwCA_MatchTaxa2DH_Functions
         if($val = @$this->debug['eli']) print_r($val);
         // if($this->debug) Functions::start_print_debug($this->debug, $this->resource_id); //works OK but not needed atm.
         unset($this->debug);
+    }
+    private function write_name_matching_stats($stats)
+    {   /* (Dec 22, 2026) the STATS block of this run, as in the log, also saved as a text file in the dataset's neo4j_analyzed/ folder,
+           next to analyze_MoF's reports (same folder: AnalyzeMoF_API::analyzed_folder()), named by the dataset's base name:
+             TB_dwca:     23072351_Corals-with-hC_neo4j_1_eolID -> TB_files/23072351_Corals_TraitBank/neo4j_analyzed/23072351_Corals_name_matching_stats_[date].txt
+             legacy_dwca: fishbase-with-hC_neo4j_1_eolID        -> TB_files_from_DwCA/FishBase_TraitBank/neo4j_analyzed/fishbase_name_matching_stats_[date].txt
+           Always written (a run always has stats); it starts with when this run was. A re-run on the same day replaces it; other days' files are kept.
+           Returns the file, or false (a WARNING only: the run goes on). */
+        require_library('connectors/AnalyzeMoF_API');
+        $dir = AnalyzeMoF_API::analyzed_folder($this->resource_id);
+        if(!is_dir($dir) && !@mkdir($dir, 0775, true)) { echo "\nWARNING: cannot write the name matching stats: cannot make the folder [$dir]\n"; return false; }
+        $file = $dir . "/" . AnalyzeMoF_API::resource_base($this->resource_id) . "_name_matching_stats_" . date('Y-m-d') . ".txt";
+        $text = Functions::report_header(array("Dataset: {$this->resource_id}")) . "\n" . trim($stats, "\n") . "\n";
+        if(@file_put_contents($file, $text) === false) { echo "\nWARNING: cannot write the name matching stats [$file]\n"; return false; }
+        echo "Name matching stats: [$file]\n";
+        return $file;
     }
     private function print_logs_for_Katja()
     {   echo "\nPrinting logs...";

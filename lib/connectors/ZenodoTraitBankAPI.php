@@ -54,6 +54,9 @@ class ZenodoTraitBankAPI
     // times, $zenodo_wait_seconds apart (about 2 minutes in all). Tests can set $zenodo_wait_seconds to 0.
     const ZENODO_DRAFT_TRIES = 12;
     public $zenodo_wait_seconds = 10;
+    // (Dec 21, 2026) the latest-version lookup (get_zenodo_info_using_conceptID()) is tried up to ZENODO_LOOKUP_TRIES times, waiting
+    // 1x, 2x, 3x $zenodo_wait_seconds in between (10, 20, 30 s): Zenodo can answer 504 for a moment (Botany Literature's upload, Dec 21).
+    const ZENODO_LOOKUP_TRIES = 4;
 
     function __construct($folder = null, $query = null)
     {
@@ -121,10 +124,18 @@ class ZenodoTraitBankAPI
             'download_wait_time' => 5000000, //5 seconds
             'user_agent'        => 'EOL-Zenodo-connector/1.0', // Zenodo returns HTTP 403 when User-Agent is empty
             'validation_regex'  => '"conceptrecid"'); // only use cache if it is a real Zenodo record JSON
-        $body = Functions::lookup_with_cache("{$domain}/api/records/{$conceptId}/versions/latest", $options);
+        // (Dec 21, 2026) tried again when it fails, e.g. Zenodo's "504 Gateway Timeout" for a moment: it stopped Botany Literature's
+        // upload at its first request. One attempt each (download_attempts 1: get_remote_file() would wait after every answer, also a good one).
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10;
+        for ($try = 1; $try <= $tries; $try++) {
+            $body = Functions::lookup_with_cache("{$domain}/api/records/{$conceptId}/versions/latest", $options);
+            if ($body || $try == $tries) break;
+            echo "Zenodo didn't answer for conceptID [$conceptId] (try $try of $tries): asking again in " . ($wait * $try) . " s...\n";
+            if ($wait) sleep($wait * $try);
+        }
 
         if (!$body) {
-            echo "Request failed for conceptID [$conceptId]\n";
+            echo "Request failed for conceptID [$conceptId]" . ($tries > 1 ? " ($tries tries)" : '') . "\n";
             return false;
         }
 

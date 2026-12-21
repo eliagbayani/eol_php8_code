@@ -42,13 +42,36 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
     - The new draft is put in the traitbank community (as "Select a community" on the draft page). So "publish": 1 SUBMITS it to the community:
       it is published at once if our account may publish there without review (the community's review policy), otherwise when a curator
       accepts it. A rerun on an existing draft updates its metadata and community.
-    - A draft's ID is saved in TB_files_from_DwCA/[folder]/zenodo.draft_id; once published, the concept ID in zenodo.concept_id, and "name" is refused
-      after that (use "concept_id"), so no second record is made.
+    - A draft's ID is saved in TB_files_from_DwCA/[folder].zenodo_draft_id; once published, the concept ID in TB_files_from_DwCA/[folder].zenodo_concept_id,
+      and "name" is refused after that (use "concept_id"), so no second record is made. (Dec 21, 2026) Both are beside [folder], not in it (the convert
+      empties [folder]; FishBase's was lost that way), and "name" is also refused when the traitbank community already has "[name] (TraitBank from DwCA)":
+      its concept ID is then saved. E.g. FishBase: "concept_id": "25191432".
     - New version ("concept_id"): only of a record with the keyword "TraitBank from DwCA" (never the source DwCA's own record). First, our
       Taxon.tsv/Traits.tsv are compared with the latest version's checksums.sha256 (only that small file is downloaded): each is reported
       unchanged / CHANGED / new, and if nothing changed, nothing is gzipped or uploaded.
     - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz);
       nothing is uploaded if Zenodo already has these exact files.
+
+(Dec 21, 2026) upload a Data Managers' dataset's processed files (TB_files/[folder]/input_files/Taxon.tsv, Traits.tsv, and Occurrences.tsv when there),
+made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET (concept ID = the folder's number, e.g. 23072529):
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}'               //a draft, for review
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "publish": 1}'  //publishes that draft (not uploaded again; cannot be undone)
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
+    - The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed at the bottom of
+      its description "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> Katja or a Data Manager may publish a
+      newer version (e.g. an improved Taxon.tsv) -> its latest version isn't ours (ZenodoTraitBankAPI::version_is_ours(): the last "auto uploaded by"
+      line must be ours AND name the latest record) -> we process it again -> ... Our version holds only our files: the latest version's other
+      files (e.g. taxon.tsv, traits.tsv) are removed from it, so a download never has both taxon.tsv and Taxon.tsv.
+    - Stops, nothing uploaded, unless: the folder's number is a Data Managers' dataset (not Sources/Terms/Hierarchy, not "TraitBank from DwCA");
+      "name" is its title on Zenodo; "source_record" is its latest version AND what our files were made from (TB_files/[concept].processed_record_id,
+      written by generate_TB_files.php); the latest version isn't ours already ("Nothing to do").
+    - Description: kept as copied from the latest version, without our lines from an earlier processed version; then, before the "auto uploaded by" lines:
+        Taxon.tsv and Traits.tsv converted from record: 25298042.
+        Source record: https://zenodo.org/records/25298042
+      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (50 MB) and checks 1-3: as upload_dwcaTraits_2Zenodo.
+    - The draft's ID is saved in TB_files/[concept].zenodo_draft_id (outside [folder], which the job empties). After publishing, our local copy of the
+      dataset becomes the new version (downloaded; a .gz is unzipped) and TB_files/[concept].processed_record_id = it: the dataset is "up to date".
+    - Which datasets need what: php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}' (also a button in References Maintenance).
 
 (Dec 3, 2026) FishBase's stray '0' where the year should be ("Trewavas, E.0 Tilapiine ..."), removed from the citations of fishbase.tar.gz (reference.tab):
 php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz"}'              //preview: counts and examples, changes nothing

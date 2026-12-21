@@ -19,10 +19,11 @@ php generate_csv_new_model.php _ '{"task": "refresh_all_TraitBank_datasets", "on
       Same check as above: downloaded only if Zenodo has a newer version (always checked fresh, no 1-day cache).
 
 php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}'
-    - Report only, changes nothing: was each processed copy (TB_files/<concept_id>_<abbr>_TraitBank/input_files/) built from the latest raw
-      files from Zenodo? Per dataset: up to date / re-process (re-run its Jenkins job in "03 Generate TB Files") / download first / not processed yet.
-      Uses TB_files/<concept_id>.processed_record_id (written by generate_TB_files.php), else the file dates. Also a button on
-      applications/reference_maintenance/main.php.
+    - Report only, changes nothing: what each Data Managers' dataset needs (Dec 21, 2026: the loop of the Data Managers' plan, where our processed
+      files are uploaded as a new version of the same dataset; see process_legacy_dwca.php upload_DMTraits_2Zenodo). Per dataset:
+      up to date (Zenodo's latest version is our processed version) / upload (processed from the latest version, not uploaded: the command is shown)
+      / process (the latest version isn't ours: run its Jenkins job in "03 Generate TB Files") / not processed yet.
+      Uses TB_files/<concept_id>.processed_record_id (written by generate_TB_files.php). Also a button on applications/reference_maintenance/main.php.
 
 php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 0, "task": "download_only", "what": "Main:Terms file"}'
 php generate_csv_new_model.php _ '{"concept_id": "22776838", "redownload_zip_file_YN": 0, "task": "download_only", "what": "Main:References"}'

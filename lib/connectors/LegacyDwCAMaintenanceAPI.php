@@ -61,6 +61,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         elseif($task == 'upload_dwcaTraits_2Zenodo') { // (Dec 14, 2026)
             $result = self::upload_dwcaTraits_2Zenodo();
         }
+        elseif($task == 'upload_DMTraits_2Zenodo') { // (Dec 21, 2026) a Data Managers' dataset's processed files, as a new version of that dataset
+            $result = self::upload_DMTraits_2Zenodo();
+        }
         else echo "\nERROR: Unknown task [$task].\n";
 
         if($lock) { flock($lock, LOCK_UN); fclose($lock); }
@@ -86,11 +89,20 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $base = CONTENT_RESOURCE_LOCAL_PATH . "TB_files_from_DwCA/$folder";
         $files = array('Taxon.tsv' => "$base/input_files/Taxon.tsv", 'Traits.tsv' => "$base/input_files/Traits.tsv"); // Sources.tsv is not uploaded
         foreach($files as $f) if(!is_file($f) || filesize($f) == 0) exit("\nERROR: No file, or empty file [$f]. Run convert_dwca_to_new_input_files first.\n");
-        $concept_file = "$base/zenodo.concept_id"; // this folder's Zenodo record, saved when it is created
+        // (Dec 21, 2026) both saved beside [folder], not in it: the convert empties [folder] (FishBase's zenodo.concept_id was lost that way).
+        // An old copy inside [folder] is moved out.
+        $concept_file = "$base.zenodo_concept_id"; // this folder's Zenodo record, saved when it is created, e.g. TB_files_from_DwCA/FishBase_TraitBank.zenodo_concept_id
+        $draft_file   = "$base.zenodo_draft_id";   // a new record's draft, not published yet
+        foreach(array($concept_file => "$base/zenodo.concept_id", $draft_file => "$base/zenodo.draft_id") as $new => $old) if(!is_file($new) && is_file($old)) @rename($old, $new);
         $saved = is_file($concept_file) ? trim(file_get_contents($concept_file)) : '';
-        if($name !== '' && $saved !== '') exit("\nERROR: [$folder] already has a Zenodo record, concept ID $saved. For a new version, use \"concept_id\": \"$saved\" instead of \"name\".\n");
-        $draft_file = "$base/zenodo.draft_id"; // a new record's draft, not published yet
         $draft_id = is_file($draft_file) ? trim(file_get_contents($draft_file)) : '';
+        // (Dec 21, 2026) no second record: the community may have it already, e.g. "FishBase (TraitBank from DwCA)" when the saved concept ID is gone
+        if($name !== '' && $saved === '' && $draft_id === '') {
+            $found = $this->find_from_dwca_record("$name (TraitBank from DwCA)");
+            if($found === false) exit("\nERROR: Cannot check the traitbank community for an existing \"$name (TraitBank from DwCA)\" record; try again later. Nothing was uploaded.\n");
+            if($found !== '') { file_put_contents($concept_file, $found . "\n"); $saved = $found; }
+        }
+        if($name !== '' && $saved !== '') exit("\nERROR: [$folder] already has a Zenodo record, concept ID $saved (saved in [$concept_file]). For a new version, use \"concept_id\": \"$saved\" instead of \"name\".\n");
         if($concept !== '' && $saved !== '' && $saved !== $concept) exit("\nERROR: [$folder]'s Zenodo record is concept ID $saved, not $concept.\n");
 
         // a new record: its metadata first, so a missing setting stops the run before the files are made
@@ -181,6 +193,164 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($ret && $this->last_upload_status != 'error') self::remove_work_folder($work); // kept after a failure, for checking
         return $ret;
     }
+    const DM_FILES = array('Taxon.tsv', 'Traits.tsv', 'Occurrences.tsv'); // (Dec 21, 2026) a processed Data Managers' dataset's files, in this order (Occurrences.tsv only when there)
+    function upload_DMTraits_2Zenodo()
+    {   /* (Dec 21, 2026) uploads a Data Managers' dataset's processed files, TB_files/[folder]/input_files/Taxon.tsv, Traits.tsv (and Occurrences.tsv
+           when there), made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET on Zenodo, e.g.
+             {"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}  -> a draft
+             ... + "publish": 1 -> publishes the draft of the run before (not uploaded again), or uploads and publishes; + "dry_run": 1 -> changes nothing
+           The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed
+           "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> someone else publishes a newer version
+           (e.g. Katja's improved Taxon.tsv) -> the latest version isn't ours (version_is_ours()) -> we process that one -> ...
+           Stops, uploading nothing, unless: the folder's number is a Data Managers' dataset (not Sources/Terms/Hierarchy, not "TraitBank from
+           DwCA"); "name" is its title; "source_record" is its latest version and what our files were built from (TB_files/[concept].processed_record_id);
+           the latest version isn't ours already. Our version has only our files: the latest version's other files (e.g. taxon.tsv, traits.tsv)
+           are removed from it. The gzip rule and checks 1-3 as upload_dwcaTraits_2Zenodo(). */
+        $this->zenodo_folder = 'TB_files'; // the Data Managers' datasets (zenodo_local_dir(); this class' default is Legacy_DwCA_files)
+        $folder  = trim((string) @$this->param['folder']);
+        $name    = trim((string) @$this->param['name']);
+        $source  = trim((string) @$this->param['source_record']);
+        $publish = !empty($this->param['publish']);
+        $dry_run = !empty($this->param['dry_run']);
+        if(!preg_match('/^(\d+)_[^\/\\\\]+_TraitBank$/', $folder, $fm) || strpos($folder, '..') !== false) exit("\nERROR: Missing or invalid \"folder\", e.g. \"folder\": \"23072529_Algae_TraitBank\" (in TB_files/).\n");
+        $concept = $fm[1];
+        if($name === '') exit("\nERROR: Missing \"name\": the dataset's title on Zenodo, e.g. \"name\": \"Algae\".\n");
+        if(!preg_match('/^\d+$/', $source)) exit("\nERROR: Missing or invalid \"source_record\": the version our files were made from, e.g. \"source_record\": 25298042.\n");
+        $tb   = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files";
+        $base = "$tb/$folder";
+        $files = array(); // name on Zenodo => local path
+        foreach(self::DM_FILES as $n) if(is_file("$base/input_files/$n")) $files[$n] = "$base/input_files/$n";
+        if(!isset($files['Taxon.tsv'], $files['Traits.tsv'])) exit("\nERROR: No Taxon.tsv and Traits.tsv in [TB_files/$folder/input_files/]. Run the dataset's job in \"03 Generate TB Files\" first.\n");
+        foreach($files as $f) if(filesize($f) == 0) exit("\nERROR: Empty file [$f].\n");
+
+        // the dataset on Zenodo, read fresh
+        if(!($latest = $this->get_zenodo_info_using_conceptID($concept, 0))) exit("\nERROR: Cannot get the latest version of [$concept] from Zenodo.\n");
+        if(!($meta = $this->zenodo_record_metadata($concept))) exit("\nERROR: Cannot read the metadata of [$concept] on Zenodo.\n");
+        $title = $meta['title'];
+        echo "\nDataset [$concept] \"$title\": latest version record {$latest['id']}, files: [" . implode('], [', array_column($latest['files'], 'key')) . "]\n";
+        $group = self::traitbank_group($concept, $meta['keywords']);
+        if($group !== 'data_managers') exit("\nERROR: [$concept] \"$title\" is not one of the Data Managers' datasets (group: $group). Nothing was uploaded.\n");
+        if(strcasecmp($title, $name) !== 0) exit("\nERROR: [$concept] is \"$title\", not \"$name\" (check \"folder\" and \"name\"). Nothing was uploaded.\n");
+        if(($expected = $this->get_dataset_folder_name($concept, $title) . '_TraitBank') !== $folder) exit("\nERROR: [$concept] \"$title\"'s folder is [$expected], not [$folder]. Nothing was uploaded.\n");
+        if((string) $meta['id'] !== (string) $latest['id']) exit("\nERROR: Zenodo gave two different latest versions of [$concept] ({$latest['id']} and {$meta['id']}); try again in a minute. Nothing was uploaded.\n");
+        if(self::version_is_ours($meta['description'], $latest['id'])) {
+            echo "\nNothing to do: the latest version of [$concept] \"$title\" (record {$latest['id']}) is our processed version already.\n";
+            return array('ours' => true, 'record_id' => $latest['id']);
+        }
+        if((string) $latest['id'] !== $source) exit("\nERROR: record $source is not the latest version of [$concept] \"$title\"; the latest is record {$latest['id']}.\n"
+                                                    . "Re-run the dataset's job in \"03 Generate TB Files\" (it processes the latest version), then use \"source_record\": {$latest['id']}. Nothing was uploaded.\n");
+        $stamp_file = "$tb/$concept.processed_record_id";
+        $stamp = is_file($stamp_file) ? trim(file_get_contents($stamp_file)) : '';
+        if($stamp !== $source) exit("\nERROR: [$folder]'s files were made from " . ($stamp !== '' ? "record $stamp" : "an unknown version (no [$concept.processed_record_id])")
+                                    . ", not from record $source. Re-run the dataset's job in \"03 Generate TB Files\". Nothing was uploaded.\n");
+
+        echo "\nFiles of [$folder]:\n";
+        $work = "$base/zenodo_upload";
+        if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
+        $remove = array_values(array_diff(array_column($latest['files'], 'key'), array_keys($uploads))); // e.g. taxon.tsv, traits.tsv: only our files in our version
+        $block = self::dm_converted_lines(array_keys($files), $source) . self::zenodo_howto_block(array_keys($uploads));
+        $filter = fn($d) => self::put_dm_converted_lines($d, $block);
+        $draft_file = "$tb/$concept.zenodo_draft_id"; // outside [folder], which the job empties on every run
+        $draft_id = is_file($draft_file) ? trim(file_get_contents($draft_file)) : '';
+
+        if($dry_run) {
+            echo "\nDRY RUN, nothing was changed on Zenodo.\n";
+            if($draft_id !== '') echo "NOTE: a draft from an earlier run is saved (ID $draft_id, [$draft_file]): a run with \"publish\": 1 publishes it if its files are these same files.\n";
+            echo "Its description would keep the current text, with this before the \"auto uploaded by\" lines:\n" . trim(strip_tags(str_replace(array('</p>', '<br>'), "\n", $block))) . "\n"
+               . "and at the bottom: " . strip_tags(self::auto_upload_line(self::DM_ZENODO_TOOL, 99999999)) . " (99999999 = the new version's number)\n";
+        }
+        elseif($draft_id !== '') { // a draft from an earlier run (e.g. the run without "publish")
+            $st = $this->zenodo_draft_status($draft_id, $uploads);
+            if(!$st) { echo "The draft $draft_id of an earlier run is gone from Zenodo: a new one is made.\n"; @unlink($draft_file); }
+            elseif($st['submitted']) { // published on Zenodo by hand
+                @unlink($draft_file);
+                echo "\nThe draft $draft_id of an earlier run was published on Zenodo (record {$st['record_id']}).\n";
+                self::remove_work_folder($work);
+                return self::dm_after_publish($concept, $title, (string) $st['record_id'], $draft_id);
+            }
+            elseif(!$st['same']) exit("\nERROR: the draft of an earlier run has other files than now: {$st['url']}\nDiscard it on Zenodo, delete [$draft_file], then run again. Nothing was uploaded.\n");
+            elseif(!$publish) {
+                echo "\nThe draft of an earlier run already has these exact files, not published: {$st['url']}\nRun again with \"publish\": 1 to publish it (nothing is uploaded again).\n";
+                self::remove_work_folder($work);
+                return array('draft_id' => $draft_id);
+            }
+            else { // publish that same draft: no upload
+                echo "The draft $draft_id of an earlier run has these exact files: it is published, nothing is uploaded again.\n";
+                if(!($ret = $this->publish_zenodo_draft($draft_id, $concept, $st['md5s']))) exit("\nThe draft was kept: {$st['url']}\n");
+                @unlink($draft_file);
+                self::remove_work_folder($work);
+                return self::dm_after_publish($concept, $title, (string) $ret['record_id'], $draft_id) + $ret;
+            }
+        }
+
+        // a new version: [first file] + also_files; the latest version's other files removed
+        if($remove) echo "Not ours, removed from the new version: [" . implode('], [', $remove) . "]\n";
+        $names = array_keys($uploads); $first = array_shift($names);
+        $also = array(); foreach($names as $n) $also[] = $uploads[$n];
+        $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => self::DM_ZENODO_TOOL, 'sign_record' => true, 'description_filter' => $filter,
+                      'filename' => $first, 'also_files' => $also, 'remove_files' => $remove);
+        $ret = $this->upload_new_version_to_zenodo($concept, $uploads[$first], $opts);
+        if($dry_run) { self::remove_work_folder($work); return $ret; }
+        if(!$ret) exit("\nNothing was published" . ($this->last_upload_status == 'unchanged' ? " (Zenodo already has these exact files)" : '') . ". The prepared files are kept in [$work] for checking.\n");
+        if(empty($ret['published'])) {
+            file_put_contents($draft_file, $ret['draft_id'] . "\n");
+            echo "\nDraft ID saved in [$draft_file]. Review it on Zenodo, then publish it with (nothing is uploaded again):\n"
+               . "php process_legacy_dwca.php _ '{\"task\": \"upload_DMTraits_2Zenodo\", \"name\": \"" . addslashes($title) . "\", \"folder\": \"$folder\", \"source_record\": $source, \"publish\": 1}'\n";
+            self::remove_work_folder($work);
+            return $ret;
+        }
+        if($this->last_upload_status != 'error') self::remove_work_folder($work);
+        return self::dm_after_publish($concept, $title, (string) $ret['record_id'], (string) $ret['draft_id']) + $ret;
+    }
+    static function dm_converted_lines($file_names, $source)
+    {   /* (Dec 21, 2026) our lines in a processed version's description, e.g.
+           <p>Taxon.tsv and Traits.tsv converted from record: 25298042.</p>
+           <p>Source record: <a href="https://zenodo.org/records/25298042">https://zenodo.org/records/25298042</a></p>
+           $file_names: our plain file names (with Occurrences.tsv: "Taxon.tsv, Traits.tsv and Occurrences.tsv converted from ..."). Starts with a newline. */
+        $n = array_values($file_names);
+        $list = count($n) > 2 ? implode(', ', array_slice($n, 0, -1)) . ' and ' . end($n) : implode(' and ', $n);
+        $url = "https://zenodo.org/records/" . (int) $source;
+        return "\n<p>" . htmlspecialchars($list) . " converted from record: " . (int) $source . ".</p>\n<p>Source record: <a href=\"$url\">$url</a></p>";
+    }
+    static function put_dm_converted_lines($desc, $block)
+    {   /* (Dec 21, 2026) the description of a new processed version: the copied one, without our lines from an earlier processed version
+           ("... converted from record: N.", "Source record: ...", and "How to open the files" with its checksums.sha256 part), then $block before
+           the "auto uploaded by" lines at the bottom (or at the end). The "auto uploaded by" lines (the history) are kept. */
+        $desc = preg_replace('~\s*<p>[^<]*converted from record:\s*\d+\.?\s*</p>~i', '', (string) $desc);
+        $desc = preg_replace('~\s*<p>\s*Source record:.*?</p>~is', '', $desc);
+        $desc = preg_replace('~\s*<p><strong>How to open the files</strong></p>.*?reported as <code>OK</code>\.</p>~s', '', $desc);
+        $desc = rtrim($desc);
+        if(($i = strpos($desc, '<p>-(auto uploaded by')) !== false) return rtrim(substr($desc, 0, $i)) . $block . "\n" . substr($desc, $i);
+        return $desc . $block;
+    }
+    private function dm_after_publish($concept, $title, $record_id, $draft_id)
+    {   /* (Dec 21, 2026) after our processed version $record_id of [$concept] is published: our local copy of the dataset becomes that version
+           (downloaded like any new version; a .gz is unzipped), and TB_files/[concept].processed_record_id = $record_id, since our processed folder
+           holds exactly these files. So the dataset shows "up to date", and References Maintenance's "local copy = Zenodo's latest" check passes. */
+        if($draft_id !== '' && $record_id !== $draft_id) echo "\nWARNING: the published record is $record_id, but its \"auto uploaded by\" line names $draft_id (the draft's ID). "
+                                                            . "Correct the line on Zenodo to \"record $record_id\", or the next check sees this version as not ours.\n";
+        echo "\nOur local copy of [$concept] \"$title\" becomes record $record_id:\n";
+        $this->zenodo_folder = 'TB_files';
+        $this->get_zenodo_info_using_conceptID($concept, 0); // fresh, so do_zenodo_stuff() below doesn't use a cached older version
+        $this->do_zenodo_stuff($concept);                    // note: exits on a fatal download error
+        file_put_contents(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/$concept.processed_record_id", $record_id);
+        echo "[$concept.processed_record_id] = $record_id. Up to date: the latest version of \"$title\" is ours.\n";
+        return array('published' => true, 'record_id' => $record_id);
+    }
+    private function find_from_dwca_record($title)
+    {   /* (Dec 21, 2026) the concept ID of the traitbank community's "TraitBank from DwCA" record titled $title (case ignored), '' if none,
+           false if the community's list can't be read. Only published records are listed (a draft isn't). */
+        if(!($csv = $this->generate_Zenodo_TraitBank_datasets_inCSV())) return false;
+        $fh = fopen($csv, "r");
+        $fields = fgetcsv($fh, 0, ',', '"', '');
+        $hit = '';
+        while(($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+            $rec = array_combine($fields, array_pad($row, count($fields), ''));
+            if(($rec['group'] ?? '') === 'from_dwca' && strcasecmp(trim($rec['title']), trim($title)) === 0) { $hit = (string) $rec['concept_id']; break; }
+        }
+        fclose($fh);
+        return $hit;
+    }
     private function say_next_command($concept_id, $folder, $concept_file)
     {
         echo "\nConcept ID $concept_id saved in [$concept_file]. Next time, for a new version:\n"
@@ -213,6 +383,13 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     static function finish_zenodo_description($desc, $file_names)
     {   /* (Dec 14, 2026) a new record's description, finished: when the files are gzipped (with checksums.sha256), how to open them and what
            checksums.sha256 is for (optional); then the "-(auto uploaded by TraitBank DwCA Maintenance MM-DD-YYYY)-" line at the bottom. */
+        $desc .= self::zenodo_howto_block($file_names); // after "About the source DwCA" and our lines, before the "auto uploaded by" line
+        return self::add_auto_upload_line($desc, self::ZENODO_TOOL);
+    }
+    static function zenodo_howto_block($file_names)
+    {   /* (Dec 21, 2026, from finish_zenodo_description()) "How to open the files" and what checksums.sha256 is for, when the files are gzipped
+           (checksums.sha256 among $file_names, the names on Zenodo); '' otherwise. Starts with a newline. */
+        $howto = '';
         if(in_array('checksums.sha256', $file_names)) {
             $gz = array_values(array_filter($file_names, fn($f) => str_ends_with($f, '.gz')));
             $list = implode(' ', $gz);
@@ -226,9 +403,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                    . "What it does: it lets you confirm that the files you have are complete and exactly the ones published here (e.g. after a broken download).</p>"
                    . "\n<p>How to use it: put checksums.sha256 in the same folder as the decompressed files and run<br><code>sha256sum -c checksums.sha256</code> (Linux), or<br>"
                    . "<code>shasum -a 256 -c checksums.sha256</code> (macOS).<br>Each file should be reported as <code>OK</code>.</p>";
-            $desc .= $howto; // after "About the source DwCA" and our lines, before the "auto uploaded by" line
         }
-        return self::add_auto_upload_line($desc, self::ZENODO_TOOL);
+        return $howto;
     }
     private function legacy_zenodo_metadata($name)
     {   /* (Dec 14, 2026) the deposit metadata of a new record for the legacy DwCA [name]. Creators and license come from the source DwCA's own

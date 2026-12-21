@@ -242,6 +242,11 @@ class ZenodoTraitBankAPI
         $saved = $this->set_aside_protected_files($concept_id, $dest_dir);
         $ret = $this->download_zenodo_files_fresh($arr, $folder_name, $dest_dir, $record_file, $record_id);
         if ($ret) $this->unzip_zipped_zenodo_files($concept_id, $dest_dir); // (Dec 7, 2026) e.g. sources.tsv.zip -> sources.tsv
+        if ($ret && !$this->unzip_gz_data_files($dest_dir)) { // (Dec 21, 2026) e.g. our processed Traits.tsv.gz -> Traits.tsv
+            @unlink($record_file); // so the next run downloads this version again
+            echo "ERROR: Not every gzipped file of record $record_id could be used; it is downloaded again next time\n";
+            $ret = false;
+        }
         $this->rename_old_zenodo_files($concept_id, $dest_dir);
         $this->restore_protected_files($saved, $dest_dir, $concept_id); // also after a failed download
         return $ret;
@@ -249,7 +254,50 @@ class ZenodoTraitBankAPI
     function local_zenodo_file_name($concept_id, $filename)
     {   // our name for a Zenodo file, e.g. (22776838, 'references.tsv') -> 'sources.tsv'; other files keep their name
         // (Dec 7, 2026) also a zipped file: (22776838, 'sources.tsv.zip') -> 'sources.tsv'
-        return self::RENAMED_ZENODO_FILES[(string) $concept_id][$filename] ?? self::ZIPPED_ZENODO_FILES[(string) $concept_id][$filename] ?? $filename;
+        // (Dec 21, 2026) and any gzipped data file, e.g. our processed (23073232, 'Traits.tsv.gz') -> 'Traits.tsv' (see unzip_gz_data_files())
+        $name = self::RENAMED_ZENODO_FILES[(string) $concept_id][$filename] ?? self::ZIPPED_ZENODO_FILES[(string) $concept_id][$filename] ?? $filename;
+        return preg_match('/^(.+\.(?:tsv|txt))\.gz$/i', $name, $m) ? $m[1] : $name;
+    }
+    static function find_file_ci($dir, $name)
+    {   /* (Dec 21, 2026) the real name of the file $name in folder $dir, ignoring case: 'taxon.tsv' finds 'Taxon.tsv' (our processed files are
+           capitalized, the Data Managers' are lower case). The exact name wins; else the first match (sorted). null if none.
+           Gives the same answer on eol-archive (Linux, case-sensitive) as on the Mac (whose disk ignores case). */
+        $hit = null;
+        foreach (@scandir(rtrim($dir, '/')) ?: array() as $f) { // @: the folder may not exist yet
+            if (strcasecmp($f, $name) !== 0 || !is_file(rtrim($dir, '/') . "/$f")) continue;
+            if ($f === $name) return $f;
+            if ($hit === null) $hit = $f;
+        }
+        return $hit;
+    }
+    private function unzip_gz_data_files($dest_dir)
+    {   /* (Dec 21, 2026) right after a download/extraction: each <name>.tsv.gz / <name>.txt.gz left in $dest_dir -> <name>.tsv|.txt, and the .gz
+           is deleted. E.g. a dataset whose latest version is one we uploaded gzipped (Taxon.tsv.gz, Traits.tsv.gz, checksums.sha256, see
+           prepare_zenodo_upload_files()). When checksums.sha256 lists the file, the unzipped file must have that SHA-256.
+           The files of ZIPPED_ZENODO_FILES (Sources, Botany Literature) are done before, by unzip_zipped_zenodo_files().
+           Returns false if a file can't be unzipped or has the wrong SHA-256 (that file is deleted, its .gz kept), else true. */
+        $sums = array();
+        if (is_file($dest_dir . 'checksums.sha256')) {
+            foreach (file($dest_dir . 'checksums.sha256', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+                if (preg_match('/^([0-9a-f]{64})\s+\*?(.+)$/i', trim($line), $m)) $sums[trim($m[2])] = strtolower($m[1]);
+            }
+        }
+        $ok = true;
+        foreach (@scandir($dest_dir) ?: array() as $gz) {
+            if (!preg_match('/^(.+\.(?:tsv|txt))\.gz$/i', $gz, $m) || !is_file($dest_dir . $gz)) continue;
+            $name = $m[1];
+            if (is_file($dest_dir . $name)) echo "NOTE: Zenodo's version has both [$gz] and [$name]: [$gz] is used\n";
+            if (!self::extract_gz_file($dest_dir . $gz, $dest_dir . $name)) { echo "ERROR: Cannot unzip Zenodo's [$gz]\n"; $ok = false; continue; }
+            if (isset($sums[$name]) && hash_file('sha256', $dest_dir . $name) !== $sums[$name]) {
+                unlink($dest_dir . $name);
+                echo "ERROR: [$name], unzipped from Zenodo's [$gz], doesn't have the SHA-256 in checksums.sha256: deleted, [$gz] kept\n";
+                $ok = false; continue;
+            }
+            chmod($dest_dir . $name, 0644);
+            unlink($dest_dir . $gz);
+            echo "Zenodo's [$gz] unzipped to [$name]" . (isset($sums[$name]) ? " (SHA-256 checked with checksums.sha256)" : '') . "\n";
+        }
+        return $ok;
     }
     static function history_dir($kind)
     {   /* (Dec 8, 2026) the folder for the history and report files of a References Maintenance file, e.g.
@@ -767,6 +815,7 @@ class ZenodoTraitBankAPI
                           see add_auto_upload_line()). Without it the description is left as copied from the previous version.
             'description_filter' => (Dec 16, 2026) a function (string => string) applied to the description copied from the previous
                           version, before the 'tool' line, e.g. to add a line it doesn't have yet. Without it the description is kept as copied.
+            'sign_record' => (Dec 21, 2026) true: the 'tool' line also names the new version, "..., record [its number])-" (see version_is_ours())
             'token'    => Zenodo token; default the ZENODO_TOKEN constant. Sent only in the Authorization header.
             'domain'   => default $this->api['domain'] or https://zenodo.org; e.g. https://sandbox.zenodo.org (needs a sandbox token)
             'dry_run'  => true: only checks (the file, the token, the latest version, the same-file rule, 'remove_files') and says what
@@ -826,7 +875,7 @@ class ZenodoTraitBankAPI
             foreach ($uploads as $name => $path) echo "  - " . (in_array($name, $keys) ? "replace [$name] with" : "add [$name]:") . " [$path] (" . number_format(filesize($path)) . " bytes, md5 {$md5s[$name]})\n";
             echo "  - set publication_date " . gmdate("Y-m-d") . " and the Dates entry \"updated\" " . gmdate("Y-m-d") . (isset($options['version']) ? ", version " . $options['version'] : '') . "\n";
             if (!empty($options['description_filter'])) echo "  - update the description with 'description_filter' (if it needs it)\n";
-            if (!empty($options['tool'])) echo "  - add at the bottom of the description: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . "\n";
+            if (!empty($options['tool'])) echo "  - add at the bottom of the description: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . (!empty($options['sign_record']) ? " (with \", record [the new version's number]\" before \")-\")" : '') . "\n";
             echo "  - " . ($publish ? "PUBLISH it (cannot be undone)" : "stop at the draft, for review on Zenodo (not published)") . "\n";
             $this->last_upload_status = 'dry_run';
             return array('dry_run' => true, 'record_id' => $record_id, 'files' => $keys, 'md5' => $md5);
@@ -909,7 +958,9 @@ class ZenodoTraitBankAPI
         $metadata['dates'] = $dates;
         if (isset($options['version'])) $metadata['version'] = $no_updated['version'] = (string) $options['version'];
         if (!empty($options['description_filter'])) $metadata['description'] = $no_updated['description'] = (string) call_user_func($options['description_filter'], (string) ($metadata['description'] ?? ''));
-        if (!empty($options['tool'])) $metadata['description'] = $no_updated['description'] = self::add_auto_upload_line((string) ($metadata['description'] ?? ''), (string) $options['tool']);
+        // (Dec 21, 2026) 'sign_record' => true: the line also names this new version (its draft ID is its record ID once published), see version_is_ours()
+        $sign = !empty($options['sign_record']) ? $draft_id : null;
+        if (!empty($options['tool'])) $metadata['description'] = $no_updated['description'] = self::add_auto_upload_line((string) ($metadata['description'] ?? ''), (string) $options['tool'], $sign);
         [$code, $res] = $this->zenodo_api_request('PUT', "$domain/api/deposit/depositions/$draft_id", $token, array('metadata' => $metadata));
         $updated_date = ($code == 200);
         if ($code == 400 && stripos(json_encode($res), 'dates') !== false) { // the "updated" entry was refused: keep the upload, without it
@@ -919,7 +970,7 @@ class ZenodoTraitBankAPI
         }
         if ($code != 200) return $discard("Cannot update the draft's metadata (HTTP $code): " . $this->zenodo_error_message($res));
         echo "Draft metadata: publication_date " . $metadata['publication_date'] . ($updated_date ? ", Dates: updated " . gmdate("Y-m-d") : '') . ", version " . ($metadata['version'] ?? '(none)') . "\n";
-        if (!empty($options['tool'])) echo "Description ends with: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . "\n";
+        if (!empty($options['tool'])) echo "Description ends with: " . strip_tags(self::auto_upload_line((string) $options['tool'], $sign)) . "\n";
 
         $ret = array('draft_id' => $draft_id, 'draft_url' => $html, 'published' => false, 'record_id' => null, 'doi' => null);
         if (!$publish) {
@@ -1231,20 +1282,40 @@ class ZenodoTraitBankAPI
         if (!$ret['verified']) $this->last_upload_status = 'error';
         return $ret;
     }
-    static function auto_upload_line($tool)
+    static function auto_upload_line($tool, $record_id = null)
     {   // the line our tools add at the bottom of a new Zenodo version's description, e.g.
         // <p>-(auto uploaded by <code>Terms Maintenance</code> 11-20-2026)-</p>   (date in UTC, as publication_date)
-        return "<p>-(auto uploaded by <code>" . htmlspecialchars($tool, ENT_QUOTES) . "</code> " . gmdate("m-d-Y") . ")-</p>";
+        // (Dec 21, 2026) with $record_id, the version it signs: <p>-(auto uploaded by <code>TraitBank Maintenance</code> 12-21-2026, record 25301234)-</p>
+        $rec = ($record_id !== null && (string) $record_id !== '') ? ", record " . (int) $record_id : '';
+        return "<p>-(auto uploaded by <code>" . htmlspecialchars($tool, ENT_QUOTES) . "</code> " . gmdate("m-d-Y") . "$rec)-</p>";
     }
-    static function add_auto_upload_line($description, $tool)
+    static function add_auto_upload_line($description, $tool, $record_id = null)
     {   /* $description (Zenodo's HTML) + auto_upload_line($tool) at the bottom, whether the description is blank or not (Nov 20, 2026).
            The lines of earlier uploads are kept (each new version copies the previous description), so it keeps a history;
-           only the same line twice in a row (same tool, same day, e.g. a re-run reusing an open draft) isn't added again. */
-        $line = self::auto_upload_line($tool);
+           only the same line twice in a row (same tool, same day, e.g. a re-run reusing an open draft) isn't added again.
+           (Dec 21, 2026) $record_id: see auto_upload_line(). */
+        $line = self::auto_upload_line($tool, $record_id);
         $desc = rtrim($description);
         if (trim(strip_tags(html_entity_decode($desc), '<img>')) === '') return $line; // blank, or only empty tags such as <p></p>
         if (substr($desc, -strlen($line)) === $line) return $desc;
         return $desc . "\n" . $line;
+    }
+    const DM_ZENODO_TOOL = 'TraitBank Maintenance'; // (Dec 21, 2026) signs our processed versions of the Data Managers' datasets (upload_DMTraits_2Zenodo)
+    static function last_auto_upload_line($description)
+    {   /* (Dec 21, 2026) the last "-(auto uploaded by ...)-" line of a description (Zenodo's HTML, or the text in TraitBank_datasets.csv):
+           array('tool' => 'TraitBank Maintenance', 'date' => '12-21-2026', 'record' => '25301234' or ''), or null if it has none. */
+        $text = html_entity_decode(strip_tags((string) $description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (!preg_match_all('/-\(auto uploaded by\s+(.+?)\s+(\d{2}-\d{2}-\d{4})(?:,\s*record\s+(\d+))?\)-/', $text, $m, PREG_SET_ORDER)) return null;
+        $last = end($m);
+        return array('tool' => trim($last[1]), 'date' => $last[2], 'record' => (string) ($last[3] ?? ''));
+    }
+    static function version_is_ours($description, $record_id)
+    {   /* (Dec 21, 2026) is the version $record_id (its description $description) one our script uploaded as a processed version of a Data
+           Managers' dataset? Yes only if its LAST "auto uploaded by" line is ours (DM_ZENODO_TOOL) and names this same record.
+           A version made from ours by someone else (Katja, a Data Manager) copies our line, with the older record's number: not ours,
+           so the script processes it again. Uses Zenodo only, so the answer is the same on every machine. */
+        $last = self::last_auto_upload_line($description);
+        return $last !== null && $last['tool'] === self::DM_ZENODO_TOOL && $last['record'] !== '' && $last['record'] === (string) $record_id;
     }
     private function find_untouched_zenodo_draft($domain, $token, $concept_id, $latest)
     {   // the open (unpublished) draft of $concept_id in our Zenodo account, only if nobody has changed its files yet,
@@ -1401,6 +1472,7 @@ class ZenodoTraitBankAPI
         $saved = $this->set_aside_protected_files($concept_id, $dest_dir);
         $ret = $this->extract_zenodo_zip_fresh($zip_file, $folder_name, $dest_dir);
         if ($ret) $this->unzip_zipped_zenodo_files($concept_id, $dest_dir); // (Dec 7, 2026) e.g. sources.tsv.zip -> sources.tsv
+        if ($ret && !$this->unzip_gz_data_files($dest_dir)) $ret = false; // (Dec 21, 2026) e.g. our processed Traits.tsv.gz -> Traits.tsv
         $this->rename_old_zenodo_files($concept_id, $dest_dir);
         $this->restore_protected_files($saved, $dest_dir, $concept_id); // also after a failed extraction
         return $ret;
@@ -1639,17 +1711,16 @@ class ZenodoTraitBankAPI
         return $ret;
     }
     function check_processed_TraitBank_datasets()
-    {   /* Report only, changes nothing: was each processed copy (TB_files/<concept_id>_<abbr>_TraitBank/input_files/, made by the dataset's
-           Jenkins job in "03 Generate TB Files" -> generate_TB_files.php) built from the latest raw files from Zenodo?
+    {   /* Report only, changes nothing: what each Data Managers' dataset needs, in the loop of the Data Managers' plan (Dec 21, 2026): they publish
+           a version -> we process it (its Jenkins job in "03 Generate TB Files") -> we upload the result as a new version of the same dataset
+           (process_legacy_dwca.php upload_DMTraits_2Zenodo, signed "TraitBank Maintenance ..., record N") -> someone publishes a newer one -> ...
            For the Data Managers' datasets of the Zenodo 'traitbank' community: not Terms, References and DH (they aren't processed),
            and (Dec 14, 2026) not the "TraitBank from DwCA" records (group 'from_dwca': processed from the legacy DwCAs, see traitbank_group()).
-           Status per dataset:
-             'up to date'        the processed copy was built from the raw version that is Zenodo's latest
-             're-process'        our raw copy is Zenodo's latest, but the processed copy was built from an older raw version
-             'download first'    our raw copy is older than Zenodo's latest, or missing (then re-process)
+           Status per dataset (Dec 21, 2026; were up to date / re-process / download first / not processed yet):
+             'up to date'        Zenodo's latest version is our processed version (version_is_ours()): nothing to do
+             'upload'            our processed files were made from Zenodo's latest version (TB_files/<concept_id>.processed_record_id), not uploaded yet
+             'process'           Zenodo's latest version isn't ours and isn't processed yet: run the dataset's Jenkins job (it downloads it)
              'not processed yet' no _TraitBank/input_files/
-           "Built from": TB_files/<concept_id>.processed_record_id (written by generate_TB_files.php at the end of a run), else by file dates:
-           the newest processed file vs the newest raw file (raw files keep their download time).
            Returns array(status => [labels], 'details' => array(label => array(...))), or false. */
         $main = array_keys(self::SPECIAL_DATASETS); // Terms, References (Sources), DH
         if (!($csv = $this->generate_Zenodo_TraitBank_datasets_inCSV())) { echo "ERROR: Cannot get the TraitBank datasets list from Zenodo\n"; return false; }
@@ -1660,7 +1731,7 @@ class ZenodoTraitBankAPI
             $rec = array_combine($fields, array_pad($row, count($fields), ''));
             if (in_array((int) $rec['concept_id'], $main)) continue;
             if (($rec['group'] ?? '') === 'from_dwca') continue; // (Dec 14, 2026)
-            $datasets[$rec['concept_id']] = array('record_id' => (string) $rec['record_id'], 'title' => $rec['title']);
+            $datasets[$rec['concept_id']] = array('record_id' => (string) $rec['record_id'], 'title' => $rec['title'], 'description' => (string) ($rec['description'] ?? ''));
         }
         fclose($fh);
         echo "\nTraitBank datasets to check: " . count($datasets) . " (report only, nothing is changed)\n";
@@ -1670,30 +1741,33 @@ class ZenodoTraitBankAPI
             return $t;
         };
         $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/";
-        $ret = array('up to date' => array(), 're-process' => array(), 'download first' => array(), 'not processed yet' => array(), 'details' => array());
+        $ret = array('up to date' => array(), 'upload' => array(), 'process' => array(), 'not processed yet' => array(), 'details' => array());
         foreach ($datasets as $concept_id => $d) {
             $label   = "$concept_id {$d['title']}";
             $folder  = $this->get_dataset_folder_name($concept_id, $d['title']);
+            $latest  = $d['record_id'];
             $raw     = is_file($dir . "$concept_id.record_id") ? trim(file_get_contents($dir . "$concept_id.record_id")) : '';
             $stamp   = is_file($dir . "$concept_id.processed_record_id") ? trim(file_get_contents($dir . "$concept_id.processed_record_id")) : '';
             $t_raw   = $newest($dir . "$folder/input_files");
             $t_proc  = $newest($dir . "{$folder}_TraitBank/input_files");
-            $x = array('latest' => $d['record_id'], 'raw_record' => $raw, 'stamp' => $stamp, 'basis' => '',
+            $signed  = self::last_auto_upload_line($d['description']); // who signed the latest version last, if anyone
+            $x = array('latest' => $latest, 'raw_record' => $raw, 'stamp' => $stamp, 'folder' => "{$folder}_TraitBank", 'upload_cmd' => '',
                        'raw_date' => $t_raw ? date('Y-m-d H:i', $t_raw) : '', 'processed_date' => $t_proc ? date('Y-m-d H:i', $t_proc) : '', 'why' => '');
-            if ($raw === '' || $raw !== $d['record_id'] || !$t_raw) {
-                $status = 'download first';
-                $x['why'] = !$t_raw || $raw === '' ? "raw copy not downloaded" : "raw copy is record $raw, Zenodo's latest is {$d['record_id']}";
+            if (self::version_is_ours($d['description'], $latest)) {
+                $status = 'up to date';
+                $x['why'] = "the latest version, record $latest, is our processed version" . ($raw !== $latest ? " (our local copy is " . ($raw !== '' ? "record $raw" : "missing") . ": refresh it)" : '');
             }
-            elseif (!$t_proc) { $status = 'not processed yet'; $x['why'] = "no {$folder}_TraitBank/input_files/"; }
-            elseif ($stamp !== '') {
-                $x['basis'] = 'stamp';
-                $status = ($stamp === $raw) ? 'up to date' : 're-process';
-                $x['why'] = "built from record $stamp" . ($status == 'up to date' ? '' : ", latest raw is record $raw");
+            elseif (!$t_proc) { $status = 'not processed yet'; $x['why'] = "no {$folder}_TraitBank/input_files/; the latest version is record $latest"; }
+            elseif ($stamp !== '' && $stamp === $latest) {
+                $status = 'upload';
+                $x['why'] = "processed from the latest version, record $latest; not uploaded yet";
+                $x['upload_cmd'] = "php process_legacy_dwca.php _ '{\"task\": \"upload_DMTraits_2Zenodo\", \"name\": \"" . str_replace(array('"', "'"), '', $d['title'])
+                                 . "\", \"folder\": \"{$folder}_TraitBank\", \"source_record\": $latest}'";
             }
             else {
-                $x['basis'] = 'file dates';
-                $status = ($t_proc >= $t_raw) ? 'up to date' : 're-process';
-                $x['why'] = "processed " . $x['processed_date'] . ($status == 'up to date' ? ", after" : ", before") . " the raw download " . $x['raw_date'] . " (by file dates)";
+                $status = 'process';
+                $x['why'] = "the latest version, record $latest, " . ($signed ? "was last signed by " . $signed['tool'] . " " . $signed['date'] . ($signed['record'] !== '' ? " (record {$signed['record']})" : '') : "isn't ours")
+                          . "; our processed files are from " . ($stamp !== '' ? "record $stamp" : "an unknown version");
             }
             echo str_pad(ucfirst($status) . ':', 20) . "[$label] ({$x['why']})\n";
             $ret[$status][] = $label;
@@ -1701,8 +1775,11 @@ class ZenodoTraitBankAPI
         }
         echo "\n=== Summary ===\n";
         foreach ($ret as $status => $labels) if ($status != 'details') echo str_pad($status . ':', 20) . count($labels) . ($labels && $status != 'up to date' ? "\n    " . implode("\n    ", $labels) : '') . "\n";
-        if ($ret['re-process']) echo "Re-process: re-run the dataset's Jenkins job in \"03 Generate TB Files\".\n";
-        if ($ret['download first']) echo "Download first: php generate_csv_new_model.php _ '{\"task\": \"refresh_all_TraitBank_datasets\"}', then re-process.\n";
+        if ($ret['process'] || $ret['not processed yet']) echo "Process: run the dataset's Jenkins job in \"03 Generate TB Files\" (it downloads Zenodo's latest version first).\n";
+        if ($ret['upload']) {
+            echo "Upload (a draft first; then the same command + \"publish\": 1), in update_resources/connectors:\n";
+            foreach ($ret['upload'] as $label) echo "    " . $ret['details'][$label]['upload_cmd'] . "\n";
+        }
         return $ret;
     }
     function abbreviate_title($str)
@@ -1799,17 +1876,20 @@ class ZenodoTraitBankAPI
         //            if neither exists, a versioned name is also a valid hit, e.g. 'terms' -> terms_0.9.tsv (highest version wins)
         //            and so is a numbered copy, e.g. 'taxon' -> 'taxon (2).tsv' (name given by a browser when the file was downloaded twice)
         //            'occurrence' and 'occurrences' are interchangeable: either one finds occurrence.tsv|.txt or occurrences.tsv|.txt
+        //            (Dec 21, 2026) case is ignored: 'traits' also finds Traits.tsv (our processed files, when a dataset's latest version on Zenodo
+        //            is one we uploaded); the exact case wins if both exist. See find_file_ci().
         // folder name uses the current title (cached lookup), the same way do_zenodo_stuff() names it when extracting
         if (!($arr = $this->get_zenodo_info_using_conceptID($concept_id))) return false;
         $folder_name = $this->get_dataset_folder_name($concept_id, $arr['title']);  //e.g. '23067562_Bioc_and_Natu_Prod'               -> raw files from Zenodo
         if($processedYN) $folder_name .= '_TraitBank';                          //e.g. '23067562_Bioc_and_Natu_Prod_TraitBank' -> prod of name-matching already
         $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/$folder_name/input_files/";
-        if (is_file($dir . $basename)) return $dir . $basename; // exact name given, e.g. 'occurrences.txt'
+        if (($exact = self::find_file_ci($dir, $basename)) !== null) return $dir . $exact; // exact name given, e.g. 'occurrences.txt'
         $aliases = array('occurrence' => array('occurrence', 'occurrences'), 'occurrences' => array('occurrences', 'occurrence'));
         $candidates = array();
         foreach ($aliases[$basename] ?? array($basename) as $name) { $candidates[] = "$name.tsv"; $candidates[] = "$name.txt"; } // the given name first, .tsv first = preferred
-        $found = array_values(array_filter($candidates, fn($f) => is_file($dir . $f)));
-        if ($found && basename($found[0], '.' . pathinfo($found[0], PATHINFO_EXTENSION)) !== $basename) echo "Using [$found[0]] for [$basename]\n";
+        $found = array();
+        foreach ($candidates as $c) if (($f = self::find_file_ci($dir, $c)) !== null && !in_array($f, $found, true)) $found[] = $f; // real names, e.g. Traits.tsv
+        if ($found && strcasecmp(basename($found[0], '.' . pathinfo($found[0], PATHINFO_EXTENSION)), $basename) !== 0) echo "Using [$found[0]] for [$basename]\n";
         if (!$found && ($versioned = self::find_versioned_file($dir, $aliases[$basename] ?? array($basename)))) {
             if (!preg_match('/ \(\d+\)\.(tsv|txt)$/', $versioned)) echo "Using versioned file [$versioned] for [$basename]\n"; // shown for e.g. terms_0.9.tsv; not for numbered copies e.g. 'taxon (2).tsv'
             return $dir . $versioned;
@@ -1830,10 +1910,11 @@ class ZenodoTraitBankAPI
         //     and [basename] ([n]).tsv|.txt -- a numbered copy, e.g. a browser's name for a file downloaded twice
         // $basenames: the name and its aliases, e.g. array('occurrence', 'occurrences')
         // if several match: versioned names before numbered copies, then the highest version/number, then .tsv before .txt
+        // (Dec 21, 2026) case is ignored, e.g. 'Traits (2).tsv'
         $names = implode('|', array_map(fn($b) => preg_quote($b, '/'), (array) $basenames));
         $hits = array();
         foreach (@scandir($dir) ?: array() as $f) { // @: folder may not exist yet
-            if (!preg_match('/^(?:' . $names . ')(?:_(\d+(?:\.\d+)*)| \((\d+)\))\.(tsv|txt)$/', $f, $m)) continue;
+            if (!preg_match('/^(?:' . $names . ')(?:_(\d+(?:\.\d+)*)| \((\d+)\))\.(tsv|txt)$/i', $f, $m)) continue;
             $copyYN = ($m[1] === '');
             $hits[] = array('file' => $f, 'kind' => $copyYN ? 1 : 0, 'version' => $copyYN ? $m[2] : $m[1], 'ext' => $m[3]);
         }

@@ -973,7 +973,8 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         $cited = array(); $cited_ref = array(); $cited_src = array(); $cited_con = array();
         foreach($traits_files as $concept_id => $file) {
             $files = array($file);
-            foreach(array('taxon.tsv', 'taxon.txt') as $name) if(is_file(dirname($file) . "/$name")) { $files[] = dirname($file) . "/$name"; break; }
+            // (Dec 21, 2026) case ignored: Taxon.tsv when the latest version is one we uploaded (ZenodoTraitBankAPI::find_file_ci())
+            foreach(array('taxon.tsv', 'taxon.txt') as $name) if(($real = self::find_file_ci(dirname($file), $name)) !== null) { $files[] = dirname($file) . "/$real"; break; }
             foreach($files as $f) {
                 $fh = fopen($f, "r");
                 $fields = explode("\t", rtrim((string) fgets($fh), "\r\n"));

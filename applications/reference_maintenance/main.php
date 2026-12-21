@@ -283,24 +283,28 @@ if($action == 'processed') {
     $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", ob_get_clean())));
     if(!$ret) $out .= "<p class='bad'><b>The check could not run.</b> See the log.</p>";
     else {
+        // (Dec 21, 2026) the Data Managers' loop: up to date (Zenodo's latest version is ours) / upload / process / not processed yet
         $n_ok = count($ret['up to date']); $todo = array_filter($ret['details'], fn($x) => $x['status'] != 'up to date');
-        if(!$todo) $out .= "<p class='good'><b>All " . number_format($n_ok) . " processed datasets are up to date:</b> each was built from the latest raw files from Zenodo.</p>";
+        if(!$todo) $out .= "<p class='good'><b>All " . number_format($n_ok) . " datasets are up to date:</b> the latest version of each on Zenodo is our processed version.</p>";
         else {
             $out .= "<p class='bad'><b>" . count($todo) . " dataset(s) need attention</b> (" . number_format($n_ok) . " up to date):</p>"
-                  . "<table border='1' cellpadding='4' cellspacing='0' style='font-size:13px'><tr><th>Dataset</th><th>Status</th><th>Raw copy</th><th>Processed</th><th>Why</th></tr>";
-            $cmds = array();
+                  . "<table border='1' cellpadding='4' cellspacing='0' style='font-size:13px'><tr><th>Dataset</th><th>Status</th><th>Latest on Zenodo</th><th>Our files made from</th><th>Why</th></tr>";
             foreach($todo as $label => $x) {
-                $out .= "<tr><td>" . h($label) . "</td><td><b>" . h($x['status']) . "</b></td><td>" . h($x['raw_record'] ? "record {$x['raw_record']}" : '-') . ($x['raw_date'] ? "<br>" . h($x['raw_date']) : '')
-                      . "</td><td>" . h($x['processed_date'] ?: '-') . "</td><td>" . h($x['why']) . "</td></tr>";
-                if($x['status'] == 'download first') $cmds[] = array($x['concept_id'], $x['title'], (string) $x['latest']); // (Dec 17, 2026) + [Re-download]
+                $out .= "<tr><td>" . h($label) . "</td><td><b>" . h($x['status']) . "</b></td><td>" . h("record {$x['latest']}")
+                      . "</td><td>" . h($x['stamp'] !== '' ? "record {$x['stamp']}" : '-') . ($x['processed_date'] ? "<br>" . h($x['processed_date']) : '') . "</td><td>" . h($x['why']) . "</td></tr>";
             }
             $out .= "</table>";
-            if(array_filter($todo, fn($x) => in_array($x['status'], array('re-process', 'not processed yet'))))
-                $out .= "<p><b>re-process / not processed yet:</b> run the dataset's Jenkins job in <i>03 Generate TB Files</i> (it builds the <code>_TraitBank</code> folder).</p>";
-            if($cmds) $out .= "<p><b>download first:</b> download the raw files again, then run its Jenkins job.</p>" . redownload_boxes($cmds);
+            if(array_filter($todo, fn($x) => in_array($x['status'], array('process', 'not processed yet'))))
+                $out .= "<p><b>process / not processed yet:</b> run the dataset's Jenkins job in <i>03 Generate TB Files</i> (it downloads Zenodo's latest version, then builds the <code>_TraitBank</code> folder).</p>";
+            $ups = array_filter($todo, fn($x) => $x['status'] == 'upload');
+            if($ups) {
+                $out .= "<p><b>upload:</b> run in the container, in <code>update_resources/connectors</code>. It makes a draft on Zenodo for review; "
+                      . "then run the same command with <code>, \"publish\": 1</code> added before the last <code>}</code> (the draft is published, nothing is uploaded again).</p>";
+                foreach($ups as $x) $out .= "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h($x['upload_cmd']) . "</code></div>";
+            }
         }
-        $out .= "<p><small>\"By file dates\": the processed files are compared with the raw files' download time. From the next run of each Jenkins job on,
-                 the exact raw version used is recorded (<code>TB_files/&lt;concept_id&gt;.processed_record_id</code>) and used instead. Times are server time.</small></p>";
+        $out .= "<p><small>Up to date: the last \"auto uploaded by\" line of Zenodo's latest version is <code>TraitBank Maintenance</code>'s and names that same record.
+                 \"Our files made from\": <code>TB_files/&lt;concept_id&gt;.processed_record_id</code>, written at the end of each job run. Times are server time.</small></p>";
     }
     $out .= log_box($log);
 }

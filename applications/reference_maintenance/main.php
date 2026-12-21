@@ -43,6 +43,10 @@ $download_re  = array( // the only files [Download] serves, all in the resources
     '/^sources_22776838_dm_result_\d{8}_\d{6}\.tsv$/', // (Dec 1, 2026) the result of a Data Manager's file, to give back to her
     '/^unmappable_identifiers\.tsv$/',
 );
+// (Dec 21, 2026) the largest Data Manager file the page takes, in MB (was 20 MB, from the page's first version: not a technical limit).
+// 50 MB takes e.g. TreatmentBank's Sources.tsv (46.6 MB, 124,910 rows; its preview takes about 1 second). The servers allow 2000 MB (php.ini of
+// docker_eol_connectors); editors.eol.org is behind Cloudflare, which takes uploads up to 100 MB. Bigger files: the command line (no limit).
+$dm_max_mb = 50;
 $dm_kinds = array( // Data Manager file kinds: task, accepted headers, options (param => label)
     'add'    => array('label' => 'Citations to add (the filled-in unmappable list, or references_add_template.tsv)',
                       'task' => 'update_master_references_with_datamanager_supplied_file_of_unmappable_identifiers',
@@ -472,7 +476,7 @@ elseif($action == 'dm_upload') {
     if(!isset($dm_kinds[$kind])) $err = "Please choose what kind of file it is.";
     elseif(!$f || $f['error'] !== UPLOAD_ERR_OK) $err = "No file was uploaded" . ($f && $f['error'] !== UPLOAD_ERR_NO_FILE ? " (upload error " . (int) $f['error'] . ")" : '') . ".";
     elseif(!preg_match('/\.tsv$/i', $f['name'])) $err = "The file must be a .tsv file (tab-separated). Got: [" . h($f['name']) . "]";
-    elseif($f['size'] > 20 * 1024 * 1024) $err = "The file is larger than 20 MB.";
+    elseif($f['size'] > $dm_max_mb * 1024 * 1024) $err = "The file is larger than $dm_max_mb MB. Use the command line instead (do_reference_mtce.php, the same task): it has no size limit.";
     else {
         $first = (string) fgets(fopen($f['tmp_name'], 'r'));
         $header = array_map('trim', explode("\t", rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $first), "\r\n")));
@@ -634,7 +638,7 @@ function copyCmd(btn) {
                 echo "<label><input type='radio' name='kind' value='" . h($k) . "' required> <b>" . h($kd['label']) . "</b></label><br>";
                 foreach($kd['options'] as $opt => $label) echo "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label><input type='checkbox' name='" . h($opt) . "' value='1' data-kind='" . h($k) . "'> " . h($label) . "</label><br>";
             } ?>
-            <br>Browse File: <input type="file" name="dm_file" accept=".tsv" required>
+            <br>Browse File: <input type="file" name="dm_file" accept=".tsv" required> <small>(up to <?php echo $dm_max_mb ?> MB)</small>
             <input type="hidden" name="action" value="dm_upload">
             <input type="submit" value="Upload file and preview">
             <span class="wait"> Please wait. Working<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>

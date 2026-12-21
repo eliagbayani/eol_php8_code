@@ -239,7 +239,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 echo "\nOur draft {$latest['id']} was published on Zenodo (by hand): finishing it here.\n";
                 return self::dm_after_publish($concept, $title, (string) $latest['id'], (string) $latest['id']);
             }
-            echo "\nNothing to do: the latest version of [$concept] \"$title\" (record {$latest['id']}) is our processed version already.\n";
+            echo "\nNothing to do: the latest version of [$concept] \"$title\" (record {$latest['id']}) is our processed version already.\n" . $this->zenodo_record_links($latest['id'], $concept);
             return array('ours' => true, 'record_id' => $latest['id']);
         }
         // (Dec 21, 2026) before anything is made or uploaded: has the latest version been processed? Every check is shown; any NO stops the run.
@@ -423,7 +423,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->get_zenodo_info_using_conceptID($concept, 0); // fresh, so do_zenodo_stuff() below doesn't use a cached older version
         $this->do_zenodo_stuff($concept);                    // note: exits on a fatal download error
         file_put_contents(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/$concept.processed_record_id", $record_id);
-        echo "[$concept.processed_record_id] = $record_id. Up to date: the latest version of \"$title\" is ours.\n";
+        // (Dec 21, 2026) the run ends with clickable links to the new version (zenodo_record_links())
+        echo "[$concept.processed_record_id] = $record_id. Up to date: the latest version of \"$title\" is ours.\n" . $this->zenodo_record_links($record_id, $concept);
         return array('published' => true, 'record_id' => $record_id);
     }
     private function find_from_dwca_record($title)

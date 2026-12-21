@@ -57,6 +57,17 @@ class ZenodoTraitBankAPI
     // (Dec 21, 2026) the latest-version lookup (get_zenodo_info_using_conceptID()) is tried up to ZENODO_LOOKUP_TRIES times, waiting
     // 1x, 2x, 3x $zenodo_wait_seconds in between (10, 20, 30 s): Zenodo can answer 504 for a moment (Botany Literature's upload, Dec 21).
     const ZENODO_LOOKUP_TRIES = 4;
+    function zenodo_record_links($record_id, $concept_id = '')
+    {   /* (Dec 21, 2026) clickable links to a published record, for the end of a publish run, e.g.
+             This version on Zenodo:     https://zenodo.org/records/25490000
+             Always the latest version:  https://doi.org/10.5281/zenodo.23073330   (the concept DOI: zenodo.org only)
+           Each URL alone at the end of its line: Jenkins' console makes a URL a link when spaces or the line's end are around it and it
+           doesn't end with punctuation (hudson.console.UrlAnnotator: \b(http|https|file|ftp)://[^\s<>]+[^\s<>,\.:"'()\[\]=]). */
+        $domain = rtrim($this->api['domain'] ?? 'https://zenodo.org', '/');
+        $out = "  This version on Zenodo:     $domain/records/$record_id\n";
+        if ((string) $concept_id !== '' && $domain === 'https://zenodo.org') $out .= "  Always the latest version:  https://doi.org/10.5281/zenodo.$concept_id\n";
+        return $out;
+    }
 
     function __construct($folder = null, $query = null)
     {
@@ -1018,7 +1029,7 @@ class ZenodoTraitBankAPI
         $ret['published'] = true;
         $ret['record_id'] = $res['record_id'] ?? $res['id'] ?? $draft_id;
         $ret['doi']       = $res['doi'] ?? null;
-        echo "Published new version: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . "\n";
+        echo "Published new version: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . "\n" . $this->zenodo_record_links($ret['record_id'], $concept_id);
         $this->last_upload_status = 'published';
         // (Dec 14, 2026) check 3: the published version's files have our MD5s
         if (!$this->verify_published_zenodo_files($concept_id, $md5s, $ret['record_id'])) { $this->last_upload_status = 'error'; $ret['verified'] = false; }
@@ -1244,7 +1255,7 @@ class ZenodoTraitBankAPI
             if ($code != 202) { echo "ERROR: Publish failed (HTTP $code): " . $this->zenodo_error_message($res) . "\n"; $this->last_upload_status = 'error'; return false; }
         }
         $ret = array('published' => true, 'record_id' => $res['record_id'] ?? $res['id'] ?? $draft_id, 'doi' => $res['doi'] ?? null, 'concept_id' => $concept_id);
-        echo "Published: record {$ret['record_id']}" . ($ret['doi'] ? ", DOI {$ret['doi']}" : '') . ", concept ID $concept_id\n";
+        echo "Published: record {$ret['record_id']}" . ($ret['doi'] ? ", DOI {$ret['doi']}" : '') . ", concept ID $concept_id\n" . $this->zenodo_record_links($ret['record_id'], $concept_id);
         $ret['verified'] = $this->verify_published_zenodo_files($concept_id, $md5s, $ret['record_id']);
         $this->last_upload_status = $ret['verified'] ? 'published' : 'error';
         return $ret;
@@ -1308,7 +1319,7 @@ class ZenodoTraitBankAPI
         $ret['record_id'] = $res['record_id'] ?? $res['id'] ?? $draft_id;
         $ret['doi']       = $res['doi'] ?? null;
         if ($concept === '') $ret['concept_id'] = $concept = (string) ($res['conceptrecid'] ?? '');
-        echo "Published: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . ", concept ID $concept\n";
+        echo "Published: record " . $ret['record_id'] . ($ret['doi'] ? ", DOI " . $ret['doi'] : '') . ", concept ID $concept\n" . $this->zenodo_record_links($ret['record_id'], $concept);
         $this->last_upload_status = 'published';
         $ret['verified'] = $this->verify_published_zenodo_files($concept, $md5s, $ret['record_id']);
         if (!$ret['verified']) $this->last_upload_status = 'error';

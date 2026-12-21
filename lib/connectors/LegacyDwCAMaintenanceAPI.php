@@ -76,7 +76,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   /* (Dec 14, 2026) uploads TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv (not Sources.tsv) to Zenodo:
              "name": a NEW record in the traitbank community, e.g. "FishBase" -> title "FishBase (TraitBank from DwCA)";
              "concept_id": a new version of that record.
-           The gzip rule (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB, 50 MB) and checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
+           The gzip rule (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB, 40 MB) and checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
            upload_new_version_to_zenodo(). Stops at a draft unless "publish": 1. "dry_run": 1 makes and checks the files, uploads nothing. */
         $folder  = trim((string) @$this->param['folder']);
         $name    = trim((string) @$this->param['name']);
@@ -1085,7 +1085,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         $assoc = $assoc_meta ? self::conv_write_association_rows($f, $assoc_meta, $taxa, $occ, $head, $taxa_with_traits) : null;
         if(!$assoc_meta) @unlink(self::conv_assoc_not_written_file()); // a same-day rerun: no stale report
-        if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array("Dataset: {$this->conv_name}", "Result: no association table in this DwCA"), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 14, 2026) nothing to report: no file, older ones deleted
+        if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array(), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 14, 2026) nothing to report: no file, older ones deleted
         fclose($f);
 
         // child rows whose top-level parent wasn't written
@@ -1206,9 +1206,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $ret['written']++;
         }
         if($report) fclose($report);
-        // (Dec 10, 2026) starts with when this run was. (Dec 14, 2026) none left out: no file, and the older ones are deleted (Functions::prepend_report_header())
-        Functions::prepend_report_header($ret['file'], array("Dataset: {$this->conv_name}", "Result: " . number_format($ret['read']) . " associations read, "
-            . number_format($ret['written']) . " written, " . number_format($ret['not written']) . " not written"), self::ASSOC_NOT_WRITTEN_COLUMNS);
+        // (Dec 14, 2026) none left out: no file, and the older ones are deleted (Functions::prepend_report_header()). (Dec 21, 2026) a plain table,
+        // no "# Run:" lines (they broke the table): the counts are in the convert's debug report ("Association rows (association.tab): read ...")
+        Functions::prepend_report_header($ret['file'], array(), self::ASSOC_NOT_WRITTEN_COLUMNS);
         arsort($ret['reasons']);
         $ret['target taxa'] = count($targets);
         return $ret;

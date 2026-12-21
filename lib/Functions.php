@@ -2758,7 +2758,8 @@ class Functions
     }
     public static function report_header($lines = array(), $prefix = '')
     {   /* (Dec 10, 2026) the first lines of a report: when this run was, then $lines (e.g. "Dataset: 23073330", "Result: 0 rows deleted").
-           $prefix: '' in a .txt report, '# ' in a .tsv report (the column row follows). So an old report can never look like the current one. */
+           $prefix: '' in a .txt report (was '# ' in a .tsv report, until Dec 21, 2026: see prepend_report_header()). So an old report can never
+           look like the current one. */
         $out = $prefix . "Run: " . date('Y-m-d H:i:s') . " (" . date_default_timezone_get() . ")\n";
         foreach((array) $lines as $line) $out .= $prefix . $line . "\n";
         return $out;
@@ -2777,7 +2778,7 @@ class Functions
         return $n;
     }
     public static function report_has_rows($file)
-    {   // (Dec 14, 2026) true if the .tsv/.txt $file has a data row after its column row ('# ' header lines and blank lines don't count)
+    {   // (Dec 14, 2026) true if the .tsv/.txt $file has a data row after its column row ('# ' header lines, of a .tsv from before Dec 21, 2026, and blank lines don't count)
         if(!is_file($file) || !($fh = @fopen($file, 'r'))) return false;
         $seen = 0;
         while(($line = fgets($fh)) !== false) {
@@ -2792,12 +2793,21 @@ class Functions
            older dated files, and false is returned, so no old report is left that could look current. $keep_if_empty = true keeps the old
            behavior (always written), e.g. References Maintenance's compare reports, which its page links to. */
         /* (Dec 10, 2026) puts report_header($lines) at the top of the report $file (with $keep_if_empty, also when this run found nothing:
-           then it is the header [+ the column row]). A .tsv gets '# ' header lines; a .txt gets them plain, then a blank line.
+           then it is the header [+ the column row]). A .txt gets them plain, then a blank line (a .tsv got '# ' lines: none since Dec 21, 2026, below).
            $file must be this run's (written fresh, or not there yet): with no $file, it is created with the header and $columns (a .tsv's
            column names, array or tab-separated string). Streamed, so a big report isn't loaded into memory. Returns true, or false. */
+        /* (Dec 21, 2026) a .tsv report gets NO header lines: it is a plain table, its column row first, then its rows. Its "# Run:", "# Dataset:"
+           and "# Result:" lines were 1-column rows above a table of many columns, so a spreadsheet or a TSV reader saw a broken table.
+           $lines are not written into a .tsv: when the run was and its result are in the run's own debug report or log (the caller's), and the
+           report's name has the date. A .tsv that is there is left as it is; with no $file, it is created with its $columns row only. */
         if(!$keep_if_empty && !self::report_has_rows($file)) { self::remove_dated_reports($file, 'nothing to report in this run'); return false; }
         $tsv    = (strtolower(pathinfo($file, PATHINFO_EXTENSION)) == 'tsv');
-        $header = self::report_header($lines, $tsv ? '# ' : '') . ($tsv ? '' : "\n");
+        if($tsv) {
+            if(is_file($file)) return true;
+            if(@file_put_contents($file, $columns === null ? '' : (is_array($columns) ? implode("\t", $columns) : $columns) . "\n") !== false) return true;
+            echo "\nWARNING: cannot write the report [$file]\n"; return false;
+        }
+        $header = self::report_header($lines) . "\n";
         $part   = "$file.part";
         if(!($out = @fopen($part, 'w'))) { echo "\nWARNING: cannot write the report header [$file]\n"; return false; }
         fwrite($out, $header);

@@ -222,7 +222,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
     {   // (Dec 7, 2026) an ID ($field: measurementID in traits.tsv, taxonID in taxon.tsv) on more than one row ->
         // [dataset]_duplicate_[field]s_[date].tsv in the dataset's neo4j_analyzed/ (TB_files/[dataset]_TraitBank/neo4j_analyzed/),
         // one row per input row of each such ID, with $cols (null: all the file's columns).
-        // (Dec 10, 2026) written on every run, starting with "# Run:" and "# Result:" lines; all unique = the header only
+        // (Dec 10, 2026) written on every run. (Dec 14, 2026) all unique: no report, older ones deleted. (Dec 21, 2026) a plain table, no "# Run:"
+        // and "# Result:" lines (they broke the table): the result is on screen (the run's log) and in the debug counts; the name has the date.
         require_library('connectors/AnalyzeMoF_API');
         $check = $this->dup_check; $this->dup_check = array();
         $dataset = basename(dirname(dirname($input_file))); // e.g. 23073330_Botany_Lite (TB_files/23073330_Botany_Lite/input_files/traits.tsv)
@@ -234,8 +235,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $rows = 0; foreach($dups as $lines) $rows += count($lines) + 1;
         $msg = "$field in $input_name: " . number_format(count($check['first'])) . " distinct; on more than one row: " . number_format(count($dups)) . " (" . number_format($rows) . " rows); blank: " . number_format($check['blank']);
         echo "\n$msg\n"; $this->debug['counts']["$field check"] = $msg;
-        $header = array("Dataset: $dataset ($input_name)", "Result: $msg");
-        if(!$dups) { Functions::prepend_report_header($file, $header); return; } // (Dec 14, 2026) every ID unique: no report, older ones deleted
+        if(!$dups) { Functions::prepend_report_header($file); return; } // (Dec 14, 2026) every ID unique: no report, older ones deleted
         $this->dup_line_set = array();
         foreach($dups as $id => $lines) { $this->dup_line_set[$check['first'][$id]] = (string) $id; foreach($lines as $l) $this->dup_line_set[$l] = (string) $id; }
         unset($check); // free memory before the second read
@@ -264,7 +264,6 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             }
         }
         fclose($fh);
-        Functions::prepend_report_header($file, $header); // (Dec 10, 2026)
         $this->dup_line_set = array(); $this->dup_rows = array();
         $k = array(); foreach($kinds as $kind => $n) $k[] = number_format($n) . " $kind"; $k = implode(', ', $k);
         echo "Duplicate {$field}s ($k), every row: [$file]\n"; $this->debug['counts']["$field check"] .= " ($k)";

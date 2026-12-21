@@ -27,7 +27,7 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "publish": 1}'  //publishes that draft (cannot be undone)
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "concept_id": "xxx", "folder": "FishBase_TraitBank"}'              //new version of the record [+ "publish": 1]
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
-    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 50 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB; Dec 15, 2026: was 25 MB),
+    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 40 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB; Dec 21, 2026: was 50 MB; Dec 15, 2026: was 25 MB),
       both are uploaded as .gz (gzip -n -9), with checksums.sha256 of the unzipped files; otherwise as plain .tsv.
     - Checks: 1. before uploading, each .gz unzips to the SHA-256 in checksums.sha256; 2. on the draft, each file's MD5 on Zenodo = ours;
       3. after publishing, the published record's MD5s = ours.
@@ -77,8 +77,8 @@ php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Alga
         ————————————————————————————————————————     (Dec 21, 2026: a separator line, 40 em dashes, as in FishBase's description)
         Taxon.tsv and Traits.tsv converted from record: 25298042.
         Source record: https://zenodo.org/records/25298042
-      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (only when a file is 50 MB or more; decided
-      again on Dec 21, 2026: not always) and checks 1-3: as upload_dwcaTraits_2Zenodo.
+      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (only when a file is 40 MB or more; decided
+      again on Dec 21, 2026: not always; 40 MB since Dec 21, 2026, was 50 MB: Botany Literature's 49.3 MB Traits.tsv failed to upload plain) and checks 1-3: as upload_dwcaTraits_2Zenodo.
     - The draft's ID is saved in TB_files/[concept].zenodo_draft_id (outside [folder], which the job empties). After publishing, our local copy of the
       dataset becomes the new version (downloaded; a .gz is unzipped) and TB_files/[concept].processed_record_id = it: the dataset is "up to date".
     - Which datasets need what: php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}' (also a button in References Maintenance).

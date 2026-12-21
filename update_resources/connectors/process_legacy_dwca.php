@@ -63,8 +63,16 @@ php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Alga
       line must be ours AND name the latest record) -> we process it again -> ... Our version holds only our files: the latest version's other
       files (e.g. taxon.tsv, traits.tsv) are removed from it, so a download never has both taxon.tsv and Taxon.tsv.
     - Stops, nothing uploaded, unless: the folder's number is a Data Managers' dataset (not Sources/Terms/Hierarchy, not "TraitBank from DwCA");
-      "name" is its title on Zenodo; "source_record" is its latest version AND what our files were made from (TB_files/[concept].processed_record_id,
-      written by generate_TB_files.php); the latest version isn't ours already ("Nothing to do").
+      "name" is its title on Zenodo; the latest version isn't ours already ("Nothing to do"; if it is our saved draft, published on Zenodo by hand,
+      the run finishes it: local copy and stamps).
+    - (Dec 21, 2026) Pre-upload check, before anything is made or uploaded (also in a dry run): has the latest version been processed? Printed
+      OK / NO each; any NO stops the run with what to do:
+        1. "source_record" is Zenodo's latest version
+        2. our raw copy is that version (TB_files/[concept].record_id)
+        3. its files are there, with Zenodo's MD5s
+        4. our processed files were made from it (TB_files/[concept].processed_record_id, written by generate_TB_files.php at the end of a successful run)
+        5. Taxon.tsv and Traits.tsv (and Occurrences.tsv) are there, with data rows
+        6. they are from a finished run: not written after that stamp (a run going on, or one that stopped in step 7), not before the raw download
     - Description: kept as copied from the latest version, without our lines from an earlier processed version; then, before the "auto uploaded by" lines:
         Taxon.tsv and Traits.tsv converted from record: 25298042.
         Source record: https://zenodo.org/records/25298042

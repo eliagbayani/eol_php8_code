@@ -155,6 +155,7 @@ class ZenodoTraitBankAPI
             'id'          => $rec['id'],
             'title'       => $rec['metadata']['title'] ?? '',
             'version'     => $rec['metadata']['version'] ?? null,
+            'publication_date' => $rec['metadata']['publication_date'] ?? '', // (Dec 21, 2026) e.g. 2026-12-16, for messages
             'archive_url' => $archiveUrl,
             'zip_files'   => $zipFiles,
             'files'       => $files);

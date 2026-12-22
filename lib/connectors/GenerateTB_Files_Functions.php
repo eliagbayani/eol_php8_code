@@ -127,7 +127,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $rows[] = array('Key assigned, different from theirs', 'auto', $f($n['replaced']), 'replaced by ours');
         foreach($n['other'] as $map => $c) $rows[] = array('Other taxonMap value', $map, $f($c), 'not a value our script writes');
         $out = self::box_table(array("Our script's result", 'taxonMap', 'Taxa', 'taxonKey in Taxon.tsv'), $rows);
-        $out .= "Total: " . $f($n['total']) . " taxa in our Taxon.tsv; the Data Managers' taxon.tsv: " . $f($n['raw'])
+        $out .= "Total: " . $f($n['total']) . " taxa in our Taxon.tsv; the Data Managers' taxon file: " . $f($n['raw'])
               . ($n['not in raw'] ? "; " . $f($n['not in raw']) . " of ours not in theirs (by taxonID)" : '') . "\n";
         return $out;
     }
@@ -152,15 +152,17 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
            TB_files/22943466_Sexual_Syst_and_Char_TraitBank/neo4j_analyzed/22943466_Sexual_Syst_and_Char_name_matching_stats_2026-12-22.txt.
            A table already there (an earlier run of this step) is replaced, never added twice. No such file (match_taxa_2DH last ran before
            Dec 22, 2026): one is made, dated today, with only this table. The Data Managers' datasets only (a concept_id).
+           Their taxon file: see taxonKey_results_source() (after we publish, our raw copy is our own version: theirs is then downloaded).
            Returns the file, or false (a WARNING only: the run goes on). */
         if(!$this->concept_id) return false;
         $base = preg_replace('/_TraitBank$/', '', (string) $this->resource_id); // e.g. 22943466_Sexual_Syst_and_Char_TraitBank -> 22943466_Sexual_Syst_and_Char
         $taxon_file = $this->TB_folder . "/$this->resource_id/input_files/Taxon.tsv";
-        if(!$this->orig_taxon_input_file || !is_file($taxon_file) || !($n = self::taxonKey_results($this->orig_taxon_input_file, $taxon_file))) {
-            echo "\nWARNING: no taxonKeys table: our Taxon.tsv or the Data Managers' taxon.tsv is missing\n"; return false;
-        }
+        if(!is_file($taxon_file)) { echo "\nWARNING: no taxonKeys table: our Taxon.tsv is missing\n"; return false; }
+        if(!($src = self::taxonKey_results_source())) return false;
+        [$raw_taxa, $label, $note] = $src;
+        if(!$raw_taxa || !($n = self::taxonKey_results($raw_taxa, $taxon_file))) { echo "\nWARNING: no taxonKeys table: the Data Managers' taxon file ($label) has no rows\n"; return false; }
         $section = "----------taxonKeys in Taxon.tsv----------[" . date('D Y-m-d h:i:s A') . "]\n"
-                 . "generate_TB_files: our Taxon.tsv vs the Data Managers' taxon.tsv, taxon by taxonID\n"
+                 . "generate_TB_files: our Taxon.tsv vs the Data Managers' taxon file of $label, taxon by taxonID" . ($note !== '' ? " ($note)" : '') . "\n"
                  . self::taxonKey_results_text($n) . "----------taxonKeys end----------\n";
         echo "\n" . $section;
         require_library('connectors/AnalyzeMoF_API');
@@ -182,6 +184,61 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         if(@file_put_contents($file, $text) === false) { echo "WARNING: cannot write the taxonKeys table to [$file]\n"; return false; }
         echo "taxonKeys table: in the name matching stats [$file]\n";
         return $file;
+    }
+    private function taxonKey_results_source()
+    {   /* (Dec 22, 2026) the Data Managers' taxon rows to compare our Taxon.tsv with (write_taxonKey_results()):
+           array(rows keyed by taxonID, 'record N', a note or ''), or false (a WARNING is printed).
+           Our raw copy (input_files/, its record in TB_files/<concept_id>.record_id) is the Data Managers' version, except after we publish:
+           then it is our own version (ZenodoTraitBankAPI::version_is_ours()), our Taxon.tsv itself, and compared with it every key would be
+           "the same as theirs". Theirs is then the record our version was converted from ("converted from record: N" in its description):
+           that record's taxon file (.tsv, else .txt; plain, else .gz or .zip) is downloaded to temp/, its MD5 checked, read, and deleted. */
+        $f = $this->TB_folder . "/$this->concept_id.record_id";
+        $raw_record = is_file($f) ? trim((string) file_get_contents($f)) : '';
+        if($raw_record === '') return array($this->orig_taxon_input_file, "our raw copy (no record ID)", '');
+        if(!($rec = self::zenodo_record_by_id($raw_record))) { echo "\nWARNING: no taxonKeys table: cannot read record $raw_record from Zenodo (is it ours or the Data Managers'?)\n"; return false; }
+        if(!self::version_is_ours((string) @$rec['metadata']['description'], $raw_record)) return array($this->orig_taxon_input_file, "record $raw_record", '');
+        $desc = html_entity_decode(strip_tags((string) $rec['metadata']['description']), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if(!preg_match('/converted from record:\s*(\d+)/', $desc, $m)) {
+            echo "\nWARNING: no taxonKeys table: our raw copy is our own version (record $raw_record), and its description doesn't say which record it was converted from\n"; return false;
+        }
+        $source = $m[1];
+        if(!($src = self::zenodo_record_by_id($source))) { echo "\nWARNING: no taxonKeys table: cannot read record $source (the Data Managers' version) from Zenodo\n"; return false; }
+        // taxon.tsv or taxon.txt, plain, else zipped or gzipped (e.g. Botany Literature's taxon.txt.zip): the first in this order
+        $order = array('tsv', 'txt', 'tsv.gz', 'tsv.zip', 'txt.gz', 'txt.zip'); $file = null; $rank = 99;
+        foreach((array) @$src['files'] as $x) {
+            if(!preg_match('/^taxon\.(tsv|txt)(\.(?:gz|zip))?$/i', (string) @$x['key'], $mm)) continue;
+            $r = array_search(strtolower($mm[1] . (isset($mm[2]) ? $mm[2] : '')), $order);
+            if($r !== false && $r < $rank) { $file = $x; $rank = $r; }
+        }
+        if(!$file || empty($file['links']['self'])) { echo "\nWARNING: no taxonKeys table: record $source (the Data Managers' version) has no taxon.tsv or taxon.txt (plain, .gz or .zip)\n"; return false; }
+        $dir = $this->TB_folder . "/$this->resource_id/temp";
+        if(!is_dir($dir)) @mkdir($dir, 0775, true);
+        $key = (string) $file['key']; $plain = preg_replace('/\.(gz|zip)$/i', '', $key); // e.g. taxon.txt.zip -> taxon.txt
+        $dl = "$dir/dm_{$source}_" . $key; $dest = "$dir/dm_{$source}_" . $plain;
+        $md5 = preg_replace('/^md5:/', '', strtolower((string) @$file['checksum']));
+        if(!$this->download_url_to_file($file['links']['self'], $dl) || ($md5 !== '' && md5_file($dl) !== $md5)
+           || ($dl !== $dest && !self::decompress_file($dl, $plain, $dest, $key))) {
+            @unlink($dl); @unlink($dest); echo "\nWARNING: no taxonKeys table: cannot download [$key] of record $source (the Data Managers' version)\n"; return false;
+        }
+        if($dl !== $dest) @unlink($dl);
+        require_library('connectors/ConvertNewModel_2DwCA');
+        $func = new ConvertNewModel_2DwCA(false, array());
+        ob_start(); $rows = $func->process_table($dest, 'build_taxon_info'); ob_end_clean();
+        @unlink($dest);
+        return array((array) $rows, "record $source", "our raw copy is our own version, record $raw_record, converted from it");
+    }
+    private function zenodo_record_by_id($record_id)
+    {   // (Dec 22, 2026) a published Zenodo record (the API's JSON as an array), or false. Cached: what we read (its files, and the
+        // "auto uploaded by" line that says whose version it is) doesn't change once it is published. Tried again as get_zenodo_info_using_conceptID().
+        $options = array('resource_id' => 'zenodo', 'expire_seconds' => false, 'timeout' => 180, 'download_attempts' => 1, 'download_wait_time' => 5000000,
+                         'user_agent' => 'EOL-Zenodo-connector/1.0', 'validation_regex' => '"conceptrecid"');
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10; $body = false;
+        for($try = 1; $try <= $tries; $try++) {
+            if($body = Functions::lookup_with_cache("https://zenodo.org/api/records/" . rawurlencode((string) $record_id), $options)) break;
+            if($try < $tries && $wait) sleep($wait * $try);
+        }
+        $rec = $body ? json_decode($body, true) : null;
+        return (is_array($rec) && isset($rec['id'])) ? $rec : false;
     }
     function write_Occurrence_input_file_FROM_DwCA($occur_info) //not used atm
     {   //print_r($occur_info); exit("\nelix 1\n");

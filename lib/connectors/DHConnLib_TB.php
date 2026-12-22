@@ -15,6 +15,9 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class DHConnLib_TB
 {
+    // (Dec 22, 2026) the TraitBank Reference Hierarchy file match_taxa_2DH reads, under CONTENT_RESOURCE_LOCAL_PATH. Also used by
+    // ZenodoTraitBankAPI::compare_local_DH_to_zenodo() (generate_csv_new_model.php "task": "compare_local_DH_to_zenodo"), to say if it is Zenodo's latest.
+    const DH_FILE = 'from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV092.tsv';
     function __construct($folder = false, $path_to_taxa_file = false) //implement: path_to_taxa_file
     {   //$folder is false if global functions here are called elsewhere.
         if($this->resource_id = $folder) {
@@ -38,7 +41,7 @@ class DHConnLib_TB
         $this->main_path = "/Volumes/Crucial_4TB/d_w_h/EOL Dynamic Hierarchy Active Version/dh226/taxon.tsv"; //latest from Katja 17Jul2025
         $this->main_path = CONTENT_RESOURCE_LOCAL_PATH . "/dh226/taxon.tsv"; //exactly same file as above; for K8s */
         // $this->main_path = CONTENT_RESOURCE_LOCAL_PATH . "/from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV091.tsv";
-        $this->main_path = CONTENT_RESOURCE_LOCAL_PATH . "/from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV092.tsv";
+        $this->main_path = CONTENT_RESOURCE_LOCAL_PATH . "/" . self::DH_FILE; // from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV092.tsv
 
         if ($val = $path_to_taxa_file) $this->main_path = $val;
         echo "\npath_to_taxa_file: [$this->main_path]\n";

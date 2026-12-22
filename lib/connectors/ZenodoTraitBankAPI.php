@@ -1812,6 +1812,58 @@ class ZenodoTraitBankAPI
         foreach ($ret as $status => $labels) echo str_pad($status . ':', 12) . count($labels) . ($labels ? "\n    " . implode("\n    ", $labels) : '') . "\n";
         return $ret;
     }
+    function compare_local_DH_to_zenodo()
+    {   /* (Dec 22, 2026) Is our local TraitBank Reference Hierarchy file the latest version on Zenodo (concept 22776209)?
+           Our file: the one match_taxa_2DH reads (DHConnLib_TB::DH_FILE: from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV092.tsv),
+           or $this->param['file'] (absolute, or under CONTENT_RESOURCE_LOCAL_PATH), e.g. a copy downloaded by hand.
+           Nothing is downloaded and nothing is changed: Zenodo's API lists each file of its latest version with its size and MD5 (asked fresh,
+           no cache), and ours are computed here (md5_file: a few seconds for the 1.2 GB file).
+           Same = same size and MD5 as Zenodo's file of the same name. If the latest version has no file of that name (e.g. a new
+           tbHierarchyV093.tsv), ours is compared with each of its files, and the result says so.
+           Returns array('same', 'zenodo_record', 'zenodo_file', 'zenodo_size', 'zenodo_md5', 'local_file', 'local_size', 'local_md5'), or false. */
+        require_library('connectors/DHConnLib_TB');
+        $concept_id = 22776209;
+        $file = trim((string) @$this->param['file']);
+        if ($file === '') $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . '/' . DHConnLib_TB::DH_FILE;
+        elseif ($file[0] !== '/') $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . '/' . $file;
+        echo "\nTraitBank Reference Hierarchy (concept $concept_id): our local file vs Zenodo's latest version. Nothing is downloaded.\n";
+        if (!is_file($file)) { echo "ERROR: Our local file [$file] doesn't exist\n"; return false; }
+        if (!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest version from Zenodo\n"; return false; }
+        $zfiles = array(); // name => array(size, md5)
+        foreach ($latest['files'] as $f) $zfiles[$f['key']] = array('size' => (int) $f['size'], 'md5' => preg_replace('/^md5:/', '', strtolower((string) $f['checksum'])));
+        echo "Zenodo's latest: record {$latest['id']}, \"{$latest['title']}\"" . ($latest['publication_date'] ? " (published {$latest['publication_date']})" : '')
+            . ", https://doi.org/10.5281/zenodo.{$latest['id']}\n";
+        foreach ($zfiles as $k => $z) echo "  [$k] " . number_format($z['size']) . " bytes, md5 {$z['md5']}\n";
+        $name = basename($file); $size = filesize($file);
+        echo "Our local file: [$file], modified " . date('Y-m-d H:i', filemtime($file)) . "\n  computing its md5...";
+        $md5 = md5_file($file);
+        echo "\n  [$name] " . number_format($size) . " bytes, md5 $md5\n";
+        $ret = array('same' => false, 'zenodo_record' => (string) $latest['id'], 'zenodo_file' => '', 'zenodo_size' => null, 'zenodo_md5' => '',
+                     'local_file' => $file, 'local_size' => $size, 'local_md5' => $md5);
+        if (isset($zfiles[$name])) {
+            $z = $zfiles[$name];
+            $ret['zenodo_file'] = $name; $ret['zenodo_size'] = $z['size']; $ret['zenodo_md5'] = $z['md5'];
+            $ret['same'] = ($size === $z['size'] && $md5 === $z['md5']);
+            if ($ret['same']) echo "Result: SAME. Our [$name] is the file of Zenodo's latest version (same size, same md5).\n";
+            else {
+                $why = array();
+                if ($size !== $z['size']) $why[] = "the size differs by " . number_format(abs($size - $z['size'])) . " bytes (Zenodo's is " . ($z['size'] > $size ? 'bigger' : 'smaller') . ")";
+                if ($md5 !== $z['md5']) $why[] = "the md5 differs";
+                echo "Result: DIFFERENT. Our [$name] is not the file of Zenodo's latest version: " . implode(', and ', $why) . ".\n";
+            }
+        }
+        else {
+            foreach ($zfiles as $k => $z) if ($size === $z['size'] && $md5 === $z['md5']) {
+                $ret['same'] = true; $ret['zenodo_file'] = $k; $ret['zenodo_size'] = $z['size']; $ret['zenodo_md5'] = $z['md5'];
+                echo "Result: SAME content. Zenodo's latest version has no [$name], but its [$k] is the same file (same size, same md5).\n";
+                break;
+            }
+            if (!$ret['same']) echo "Result: DIFFERENT. Zenodo's latest version has no [$name], and none of its files is ours (size and md5). "
+                . "It may be a newer version of the hierarchy: see the file names above.\n";
+        }
+        echo "Nothing was downloaded or changed.\n";
+        return $ret;
+    }
     function check_processed_TraitBank_datasets()
     {   /* Report only, changes nothing: what each Data Managers' dataset needs, in the loop of the Data Managers' plan (Dec 21, 2026): they publish
            a version -> we process it (its Jenkins job in "03 Generate TB Files") -> we upload the result as a new version of the same dataset

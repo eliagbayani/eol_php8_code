@@ -690,10 +690,12 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         if(!copy($references_tsv, $backup)) { echo "\nERROR: Cannot backup [$references_tsv]\n"; return false; }
         echo "\nBackup: [$backup]\n";
 
-        $eol = "\r\n"; // master uses CRLF line endings
+        // (Dec 23, 2026) LF only (was CRLF, as the master's first version): the master's CRLF lines (if any) become LF first, then the rows are added with "\n".
+        // lf_line_endings() also ends the last row with "\n".
+        if($this->lf_line_endings($references_tsv) === false) { echo "\nERROR: Cannot update [$references_tsv]\n"; return false; }
+        $eol = "\n";
         $fhandle = fopen($references_tsv, "a");
-        if(substr(file_get_contents($references_tsv, false, null, -1), -1) !== "\n") fwrite($fhandle, $eol); // last row has no line ending
-        foreach($rows as $row) fwrite($fhandle, $row . $eol);
+        foreach($rows as $row) fwrite($fhandle, rtrim($row, "\r\n") . $eol);
         fclose($fhandle);
         echo "\nUpdated: [$references_tsv]\n";
         $this->copy_to_github_folder($references_tsv);

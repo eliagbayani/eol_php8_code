@@ -632,12 +632,13 @@ class ZenodoTraitBankAPI
             $backup = self::history_dir($stem) . "{$stem}_{$concept_id}_backup_$date.$ext"; // (Dec 8, 2026) e.g. sources_history/
             if (!copy($local_file, $backup)) { echo "ERROR: Cannot backup [$local_file]\n"; return false; }
             echo "Backup: [$backup]\n";
-            // local rows in their order, minus the removed ones, then the added ones in Zenodo's order; same line endings as our file
-            $eol = (strpos(file_get_contents($local_file, false, null, 0, 100000), "\r\n") !== false) ? "\r\n" : "\n";
+            // local rows in their order, minus the removed ones, then the added ones in Zenodo's order
+            // (Dec 23, 2026) every line ends in "\n" (was: the file's own line endings, CRLF for sources.tsv); read_tsv_pairs() already removed the "\r"
+            $eol = "\n";
             $lines = array();
             foreach ($d['local']['pairs'] as $key => $line) if (!isset($d['removed'][$key])) $lines[] = $line;
             foreach ($d['added'] as $line) $lines[] = $line;
-            $header = ($d['local']['header'] !== null) ? $d['local']['header'] . $d['local']['header_eol'] : ''; // header keeps its own line ending
+            $header = ($d['local']['header'] !== null) ? $d['local']['header'] . $eol : '';
             $tmp = "$local_file.tmp";
             if (file_put_contents($tmp, $header . implode($eol, $lines) . $eol) === false || !rename($tmp, $local_file)) { @unlink($tmp); echo "ERROR: Cannot update [$local_file]\n"; return false; }
             $log = self::history_dir($stem) . "{$stem}_{$concept_id}_zenodo_sync_$date.tsv";
@@ -664,6 +665,31 @@ class ZenodoTraitBankAPI
         $ids = array(); foreach ($this->read_tsv_pairs($local_file)['pairs'] as $key => $line) { $i = explode("\t", $key, 2)[0]; $ids[$i] = ($ids[$i] ?? 0) + 1; }
         echo "Identifiers listed more than once in our local file now: " . count(array_filter($ids, fn($n) => $n > 1)) . "\n";
         return $ret;
+    }
+    function lf_line_endings($file)
+    {   /* (Dec 23, 2026) Our .tsv files end their lines with "\n" only (LF, Unix), never "\r\n" (CRLF, Windows): asked by a user of sources.tsv,
+           whose line-based tools (cut, awk, join, ...) kept the "\r" as part of the last column. The master sources.tsv had CRLF rows (from its
+           first version) and an LF header. Rewrites $file in place if a line ends in "\r\n" or the last line has no "\n": each line's ending "\r"
+           is removed and every line ends in "\n". Nothing else changes (a "\r" inside a line stays). A file already in LF isn't touched.
+           Returns the number of lines changed (0: already LF), or false. */
+        if (!is_file($file) || !($in = fopen($file, 'rb'))) return false;
+        $n = 0; $no_final = false;
+        while (($line = fgets($in)) !== false) {
+            if (str_ends_with($line, "\r\n")) $n++;
+            elseif (!str_ends_with($line, "\n")) $no_final = true;
+        }
+        if (!$n && !$no_final) { fclose($in); return 0; }
+        rewind($in);
+        $tmp = "$file.lf_tmp";
+        if (!($out = fopen($tmp, 'wb'))) { fclose($in); return false; }
+        $ok = true;
+        while (($line = fgets($in)) !== false) if (fwrite($out, rtrim($line, "\r\n") . "\n") === false) { $ok = false; break; }
+        fclose($in); fclose($out);
+        $perms = fileperms($file) & 0777;
+        if (!$ok || !rename($tmp, $file)) { @unlink($tmp); echo "ERROR: Cannot rewrite [$file] with LF line endings\n"; return false; }
+        @chmod($file, $perms);
+        echo "Line endings: [" . basename($file) . "] now ends every line with \\n only (" . number_format($n) . " lines were \\r\\n" . ($no_final ? ", and a final \\n added" : '') . ")\n";
+        return $n + ($no_final ? 1 : 0);
     }
     function copy_to_github_folder($file)
     {   // copies $file to GITHUB_COPY_FOLDER (same file name; the master as sources.tsv.gz), but only if it is one of the 2 files kept there:
@@ -800,10 +826,10 @@ class ZenodoTraitBankAPI
             $backup = self::history_dir($stem) . "{$stem}_{$concept_id}_backup_" . date("Ymd_His") . ".$ext"; // (Dec 8, 2026) e.g. sources_history/
             if (!copy($local_file, $backup)) { echo "ERROR: Cannot backup [$local_file]\n"; return false; }
             echo "Backup: [$backup]\n";
-            $contents = file_get_contents($local_file);
-            $eol = (strpos($contents, "\r\n") !== false) ? "\r\n" : "\n"; // same line endings as our file (sources.tsv uses CRLF)
+            // (Dec 23, 2026) LF only: the file's CRLF lines (if any) become LF first, then the new rows are added with "\n" (was: the file's own line endings)
+            if ($this->lf_line_endings($local_file) === false) { echo "ERROR: Cannot update [$local_file]\n"; return false; } // also ends the last row with "\n"
+            $eol = "\n";
             $fhandle = fopen($local_file, "a");
-            if ($contents !== '' && substr($contents, -1) !== "\n") fwrite($fhandle, $eol); // last row has no line ending
             foreach ($diff['new_rows'] as $row) fwrite($fhandle, $row . $eol);
             fclose($fhandle);
             $this->copy_to_github_folder($local_file);

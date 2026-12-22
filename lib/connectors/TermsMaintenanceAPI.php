@@ -64,8 +64,9 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
     }
     private function update_terms_from_googlesheet()
     {   /* 1. download the Google Sheet as TSV (or use "file": a local TSV, e.g. for tests)
-           2. build CONTENT_RESOURCE_LOCAL_PATH/Terms_maintenance/terms.tsv: the 12 published columns, all rows, CRLF, no trailing newline (= the published format,
-              so an unchanged sheet gives a byte-identical file, and nothing is uploaded)
+           2. build CONTENT_RESOURCE_LOCAL_PATH/Terms_maintenance/terms.tsv: the 12 published columns, all rows, every line ending in "\n"
+              (Dec 23, 2026: LF only, as all our .tsv files; was CRLF with no trailing newline, the format of the Data Managers' file on Zenodo).
+              An unchanged sheet is still "identical" to Zenodo's file: compared by content, line endings ignored (content_md5()), so nothing is uploaded.
            3. QC; 4. errors -> report, nothing uploaded; 5. no errors -> upload (not in a dry run)
            Returns array('rows', 'errors', 'warnings', 'report', 'uploaded', 'source'), or false. 'source' = the sheet download (or "file") used. */
         $dry_run = !empty($this->param['dry_run_YN']);
@@ -119,7 +120,7 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         foreach($rows as $rec) $out[] = implode("\t", $rec);
         $terms_tsv = $this->work_dir . "terms.tsv";
         $tmp = "$terms_tsv.tmp." . getmypid(); // write to a temp file first, so a failed write can't leave a half-written TSV
-        if(file_put_contents($tmp, implode("\r\n", $out)) === false || !rename($tmp, $terms_tsv)) { @unlink($tmp); echo "ERROR: Cannot write [$terms_tsv]\n"; return false; }
+        if(file_put_contents($tmp, implode("\n", $out) . "\n") === false || !rename($tmp, $terms_tsv)) { @unlink($tmp); echo "ERROR: Cannot write [$terms_tsv]\n"; return false; }
         echo "Built: [$terms_tsv] (" . number_format(count($rows)) . " rows, " . count(self::COLUMNS) . " columns)\n";
 
         // 3. QC
@@ -212,7 +213,9 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if(!$file) { echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . self::ZENODO_FILENAME . "]\n"; return false; }
         $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
         if(!$this->download_url_to_file($file['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's " . self::ZENODO_FILENAME . "\n"; return false; }
-        $lines = explode("\n", file_get_contents($tmp)); unlink($tmp);
+        $text = file_get_contents($tmp); unlink($tmp);
+        $content_md5 = self::content_md5($text); // (Dec 23, 2026) for 'identical_to_zenodo': our terms.tsv is LF, theirs may be CRLF
+        $lines = explode("\n", $text);
         $h = explode("\t", rtrim($lines[0], "\r"));
         [$in, $it, $iu] = array(array_search('name', $h), array_search('type', $h), array_search('uri', $h));
         $groups = array(); $n = 0; $rows = array(); // $rows: every term, as array(column => value), for changes_from_zenodo()
@@ -224,8 +227,13 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
             $rows[] = $rec;
         }
         echo "Zenodo's latest Terms: record {$latest['id']}, [" . self::ZENODO_FILENAME . "] " . number_format($n) . " rows\n";
-        return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']), 'rows' => $rows,
+        return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']), 'content_md5' => $content_md5, 'rows' => $rows,
                      'dup_groups' => array_filter($groups, fn($uris) => count($uris) > 1));
+    }
+    static function content_md5($text)
+    {   // (Dec 23, 2026) md5 of a TSV's content, line endings ignored: CRLF or LF, a final newline or not. Our terms.tsv (LF, final "\n") and the
+        // Data Managers' file on Zenodo (CRLF, no final newline) with the same rows give the same value.
+        return md5(rtrim(str_replace("\r\n", "\n", (string) $text), "\n"));
     }
     const CHANGE_EXAMPLES = 500; // every change is listed, in the log and on the page (Dec 4, 2026: all, not 5 examples); a cap only for a sheet rewritten in bulk
     private function changes_from_zenodo($rows, $zenodo_rows)
@@ -277,7 +285,8 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         $errors   = array_values(array_filter($this->report, fn($x) => $x[0] == 'ERROR'));
         $warnings = array_values(array_filter($this->report, fn($x) => $x[0] == 'WARNING'));
         $ret = array('rows' => $n_rows, 'errors' => count($errors), 'warnings' => count($warnings), 'report' => null, 'uploaded' => false,
-                     'identical_to_zenodo' => $zenodo && $terms_tsv && $zenodo['checksum'] === "md5:" . md5_file($terms_tsv), // our terms.tsv = Zenodo's latest file
+                     // our terms.tsv = Zenodo's latest file: (Dec 23, 2026) the same content, line endings ignored (was: the same md5, byte for byte)
+                     'identical_to_zenodo' => $zenodo && $terms_tsv && ($zenodo['content_md5'] ?? '') === self::content_md5(file_get_contents($terms_tsv)),
                      'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id(), // local: our copy in TB_files/
                      'zenodo_md5' => $zenodo ? preg_replace('/^md5:/', '', $zenodo['checksum']) : '', 'local_md5' => $this->local_terms_md5(), // (Dec 6, 2026) same content, not only the same record ID
                      'local_from_sheet' => $this->local_from_sheet()); // (Dec 19, 2026) our copy is a Google Sheet applied with apply_googlesheet_to_local(), or null

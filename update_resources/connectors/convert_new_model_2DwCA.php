@@ -3,6 +3,12 @@ namespace php_active_record;
 /* Convert Zenodo TraitBank datasets to EOL DwCA
 start Oct 2, 2026:
 php convert_new_model_2DwCA.php _ '{"concept_id": "23067562" , "redownload_zip_file_YN": 0}'    -> Biochemistry and Natural Products
+
+(Dec 22, 2026) The Data Managers' occurrences file (occurrence(s).tsv|.txt; Biochemistry, Body Size): each row goes with the trait row whose
+measurementID equals its occurrenceID. Its fields (not occurrenceID, taxonID) go to occurrence_specific.tab (e.g. bodyPart) or, if only the MoF
+extension has them, to measurement_or_fact_specific.tab (measurementUnit, measurementRemarks, Concentration), where the trait row has no value
+of its own. So analyze_MoF checks them. Traits.tsv and Occurrences.tsv stay as the Data Managers gave them. The log has a block:
+"Occurrences file [occurrences.txt]: ... linked to a trait ...". See ConvertNewModel_2DwCA::load_source_occurrences().
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 // /* during development

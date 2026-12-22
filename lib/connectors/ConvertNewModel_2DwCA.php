@@ -50,6 +50,9 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             22776209 - TraitBank Reference Hierarchy Version 0.9: Names and taxonomic relationships to support the new TraitBank information architecture.            
         */
     }
+    public $source_occ = array();      // (Dec 22, 2026) the Data Managers' occurrences file, by occurrenceID: see load_source_occurrences()
+    public $source_occ_file = '';
+    public $occ_filled = array();      // (Dec 22, 2026) for generate_TB_files: measurementID => the fields its occurrence row filled
     public $master_sources_file = ''; // (Dec 9, 2026) the master sources.tsv this run checked against
     public $undefined_refs_line = ''; // (Dec 7, 2026) see undefined_refs_summary()
     private function initialize($concept_id)
@@ -75,6 +78,9 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         //step 2.1
         self::initialize_references_info();
 
+        //step 2.2 (Dec 22, 2026) the Data Managers' occurrences file, if the dataset has one: its fields go with the trait rows it links to
+        self::load_source_occurrences($concept_id);
+
         //step 3
         if (!($traits_file = $this->get_generic_file_path($concept_id, 'traits'))) exit("\nERROR: No traits.tsv\n");
         else {
@@ -84,6 +90,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         }
 
         print_r($this->debug['counts']);
+        self::source_occurrences_summary(); // (Dec 22, 2026)
 
         $this->archive_builder->finalize(true);
         // (Dec 8, 2026) the report goes to the dataset's own debug/ folder, e.g. TB_files/23072529_Algae_TraitBank/debug/ (was the resources folder root);
@@ -210,9 +217,14 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             elseif($what == 'generate_MVA') self::generate_MVA($rec);
             elseif($what == 'build_taxon_info') self::build_taxon_info($rec); //this is an external call; from: GenerateTB_Files_Functions.php
             elseif($what == 'build_occurrence_info') self::build_occurrence_info($rec); //this is an external call; from: GenerateTB_Files_Functions.php
+            elseif($what == 'occurrence_filled_fields') { // (Dec 22, 2026) external call from GenerateTB_Files_Functions::occurrence_filled_fields(): $this->source_occ set by the caller
+                if(($mID = trim((string) @$rec['measurementID'])) !== '' && isset($this->source_occ[$mID]))
+                    foreach(self::occurrence_values_to_carry($rec, $this->source_occ[$mID]) as $field => $val) $this->occ_filled[$mID][$field] = '';
+            }
         }
         if($what == 'build_taxon_info') return $this->taxon_info;
         if($what == 'build_occurrence_info') return $this->occurrence_info;
+        if($what == 'occurrence_filled_fields') return $this->occ_filled;
     }
     private function start_duplicate_check($what, $field)
     {   // (Dec 7, 2026) process_table($file, $what) records the line numbers of each $field value (see report_duplicate_ids())
@@ -268,6 +280,57 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         $k = array(); foreach($kinds as $kind => $n) $k[] = number_format($n) . " $kind"; $k = implode(', ', $k);
         echo "Duplicate {$field}s ($k), every row: [$file]\n"; $this->debug['counts']["$field check"] .= " ($k)";
     }
+    /* (Dec 22, 2026) The Data Managers' occurrences file (occurrence(s).tsv|.txt, e.g. Biochemistry's occurrences.txt), if the dataset has one.
+       Occurrences.tsv in TB_files is still carried over from it as it is (generate_TB_files). Here its fields also go into the DwCA, so analyze_MoF
+       checks them, e.g. Biochemistry's bodyPart GO_0005623 (not in the terms list) and PATO_0000033 (a measurement term):
+       - link: a row goes with the trait row whose measurementID equals its occurrenceID (Biochemistry: 195 of 196 rows; Body Size: none of 4,835).
+         An unlinked row is not written (it would be an orphan occurrence, which analyze_MoF rule 6 drops); the log lists it.
+       - each field (not occurrenceID, taxonID; not blank), where the trait row has no value of its own (occurrence_values_to_carry()):
+         1. the occurrence extension has it (bodyPart, SampleSize, sex, lifeStage, locality, ...): on that trait's occurrence
+         2. else the MoF extension has it (measurementUnit, measurementRemarks, Concentration): on the trait's MoF row
+         3. else it is not carried; the log names it
+       generate_TB_files leaves these values out of Traits.tsv (GenerateTB_Files_Functions::occurrence_filled_fields()), so Traits.tsv stays as
+       the Data Managers gave it. */
+    private function load_source_occurrences($concept_id)
+    {
+        $this->source_occ = array(); $this->source_occ_file = '';
+        $this->source_occ_stats = array('linked' => array(), 'carried' => array(), 'clash' => array(), 'not carried' => array());
+        ob_start(); $file = $this->get_generic_file_path($concept_id, 'occurrence'); ob_end_clean(); // most datasets have none: no "not found" line in the log
+        if(!$file) return;
+        $this->source_occ_file = $file;
+        $this->occurrence_info = array();
+        $this->source_occ = (array) self::process_table($file, 'build_occurrence_info'); // by occurrenceID
+        // the fields each extension accepts, e.g. bodyPart: occurrence; measurementUnit, measurementRemarks (and Concentration): MoF
+        $o = new \eol_schema\Occurrence_specific(); $m = new \eol_schema\MeasurementOrFact_specific();
+        $this->ext_fields = array('occurrence' => (array) $o->accepted_properties_by_name, 'mof' => (array) $m->accepted_properties_by_name);
+    }
+    function occurrence_values_to_carry($trait_rec, $occ_rec, &$clashes = null)
+    {   /* (Dec 22, 2026) The values a Data Managers' occurrence row fills on its trait row: each non-blank field (not occurrenceID, taxonID) the
+           trait row has no value of its own for. A value the trait row has is kept; if it differs, the field is listed in $clashes.
+           The one rule for the convert (it carries these values) and generate_TB_files (it leaves them out of Traits.tsv). */
+        $carry = array(); $clashes = array();
+        foreach((array) $occ_rec as $field => $val) {
+            if($field === 'occurrenceID' || $field === 'taxonID' || trim((string) $val) === '') continue;
+            $own = trim((string) @$trait_rec[$field]);
+            if($own === '') $carry[$field] = $val;
+            elseif($own !== trim((string) $val)) $clashes[] = $field;
+        }
+        return $carry;
+    }
+    private function source_occurrences_summary()
+    {   // (Dec 22, 2026) the log block for load_source_occurrences()
+        if(!$this->source_occ_file) { echo "\nOccurrences file: none\n"; return; }
+        $s = $this->source_occ_stats;
+        $ids = array_map('strval', array_keys($this->source_occ));
+        $unlinked = array_values(array_filter($ids, fn($id) => trim($id) !== '' && !isset($s['linked'][$id])));
+        $fmt = function($counts) { $out = array(); foreach($counts as $f => $n) $out[] = "$f " . number_format($n); return $out ? implode(', ', $out) : 'none'; };
+        echo "\nOccurrences file [" . basename($this->source_occ_file) . "]: " . number_format(count($ids)) . " occurrenceIDs; linked to a trait (occurrenceID = measurementID): "
+            . number_format(count($s['linked'])) . "; not linked (not written): " . number_format(count($unlinked))
+            . ($unlinked ? (count($unlinked) > 20 ? ", e.g. " : ": ") . implode(', ', array_slice($unlinked, 0, 20)) : '') . "\n";
+        foreach(array('occurrence_specific.tab', 'measurement_or_fact_specific.tab') as $tab) echo "  carried to $tab: " . $fmt($s['carried'][$tab] ?? array()) . "\n";
+        if($s['not carried']) echo "  not carried (in neither the occurrence nor the MoF extension; or a MoF field on an association row): " . $fmt($s['not carried']) . "\n";
+        echo "  the trait's own value kept (it differs from its occurrence's): " . $fmt($s['clash']) . "\n";
+    }
     private function build_mof_and_occurrences_array($rec) //this is Traits
     {   /*Array(
             [measurementID] => toxins1
@@ -284,6 +347,19 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
             [referenceID] => 
             and probably more...
         )*/
+        // (Dec 22, 2026) the Data Managers' occurrence row of this trait (its occurrenceID = this measurementID), if any: the values it fills
+        // (where this trait row has none) go on this row's occurrence or MoF row. See load_source_occurrences().
+        $to_occ = array(); $to_mof = array();
+        if($this->source_occ && ($mID = trim((string) @$rec['measurementID'])) !== '' && isset($this->source_occ[$mID])) {
+            $this->source_occ_stats['linked'][$mID] = '';
+            foreach(self::occurrence_values_to_carry($rec, $this->source_occ[$mID], $clashes) as $field => $val) {
+                if(isset($this->ext_fields['occurrence'][$field]))  $to_occ[$field] = $val;
+                elseif(isset($this->ext_fields['mof'][$field]))     $to_mof[$field] = $val;
+                else @$this->source_occ_stats['not carried'][$field]++;
+            }
+            foreach($clashes as $field) @$this->source_occ_stats['clash'][$field]++;
+        }
+
         $occurrence_id = md5(json_encode($rec));
         $rec['occurrenceID'] = $occurrence_id;
 
@@ -295,6 +371,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         if(trim((string) @$rec['targetTaxonID']) !== '') { // (Dec 5, 2026) an association row: the source's sex/lifeStage belong to its occurrence (no MoF row to carry them)
             foreach(array('sex', 'lifeStage') as $c) if((string) @$rec[$c] !== '') { $o->$c = $rec[$c]; unset($rec[$c]); }
         }
+        foreach($to_occ as $field => $val) { $o->$field = $val; @$this->source_occ_stats['carried']['occurrence_specific.tab'][$field]++; } // (Dec 22, 2026)
         /* No need to add these two since they are now accepted in MoF below
         if($val = @$rec['sex']) $o->sex = $val;
         if($val = @$rec['lifeStage']) $o->lifeStage = $val;
@@ -328,6 +405,7 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         // (Dec 5, 2026) an association row (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): targetTaxonID filled ->
         // an association from this row's occurrence to a target occurrence of targetTaxonID; no MoF row. The target taxon is its own Taxon.tsv row (spec B).
         if(($target = trim((string) @$rec['targetTaxonID'])) !== '') {
+            foreach($to_mof as $field => $val) @$this->source_occ_stats['not carried'][$field]++; // (Dec 22, 2026) an association row has no MoF row
             self::write_association($rec, $target);
             if(@$rec['referenceID']) self::write_references($rec);
             return;
@@ -345,6 +423,8 @@ class ConvertNewModel_2DwCA extends ZenodoTraitBankAPI
         // unset($rec['verbatimScientificName']); //from 22923616_Fung_ecol_trai_reco_and_taxo_meta (http://rs.gbif.org/terms/1.0/verbatimScientificName) - now officially included in MoF
         // unset($rec['sex']);
         // unset($rec['lifeStage']);
+
+        foreach($to_mof as $field => $val) { $rec[$field] = $val; @$this->source_occ_stats['carried']['measurement_or_fact_specific.tab'][$field]++; } // (Dec 22, 2026)
 
         // print_r($rec); //exit("\nstop x 1\n");
         $mof = new \eol_schema\MeasurementOrFact_specific();

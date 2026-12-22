@@ -53,6 +53,8 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         // step 0:
         $this->orig_taxon_input_file = self::get_orig_input_file($this->concept_id, 'taxon');               //print_r($this->orig_taxon_input_file); exit;
         $this->orig_occurrence_input_file = self::get_orig_input_file($this->concept_id, 'occurrence');     //print_r($this->orig_occurrence_input_file); exit("\n".count($this->orig_occurrence_input_file)."\n");
+        // (Dec 22, 2026) the trait rows' values the convert took from the Data Managers' occurrences file: left out of Traits.tsv (write_Traits_input_file())
+        $this->occ_filled = $this->concept_id ? self::occurrence_filled_fields($this->concept_id, $this->orig_occurrence_input_file) : array();
 
         // step 0.1: check input files for duplicate IDs (reported on screen and in the debug file)
         if($this->concept_id) {

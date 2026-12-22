@@ -320,6 +320,9 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
             $save['sex']        = @$occur['sex'];
             $save['bodyPart']   = @$occur['bodyPart'];
             */
+            // (Dec 22, 2026) a value the convert took from the Data Managers' occurrences file (e.g. Biochemistry's measurementUnit, measurementRemarks,
+            // or bodyPart via its occurrence) is left out: Traits.tsv stays as the Data Managers gave it. Occurrences.tsv carries those values.
+            foreach(@$this->occ_filled[(string) $m['measurementID']] ?: array() as $field => $blank) if(array_key_exists($field, $save)) $save[$field] = '';
             if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from Traits.tsv
             self::write_to_text($save, 'Traits');
         }
@@ -466,6 +469,20 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         if(file_exists($destination)) { echo "\nZip created: [$destination]\n"; return $destination; }
         echo "\nERROR: zip not created [$destination]\n";
         return false;
+    }
+    function occurrence_filled_fields($concept_id, $occ_info)
+    {   /* (Dec 22, 2026) measurementID => the fields of that trait row the convert filled from the Data Managers' occurrences file
+           (ConvertNewModel_2DwCA::load_source_occurrences(): occurrenceID = measurementID, where the trait row has no value of its own).
+           Read from the raw traits.tsv, the same rule (occurrence_values_to_carry()). E.g. Biochemistry: geng_1 => measurementUnit, measurementRemarks */
+        if(!$occ_info) return array();
+        if(!($traits = $this->get_generic_file_path($concept_id, 'traits', false))) return array(); //3rd param is: $processedYN
+        require_library('connectors/ConvertNewModel_2DwCA');
+        $func = new ConvertNewModel_2DwCA(false, array());
+        $func->source_occ = $occ_info;
+        $filled = (array) $func->process_table($traits, 'occurrence_filled_fields');
+        $n = 0; foreach($filled as $fields) $n += count($fields);
+        echo "\nTraits.tsv: " . number_format($n) . " value(s) on " . number_format(count($filled)) . " row(s) came from the occurrences file (in the DwCA, not in Traits.tsv)\n";
+        return $filled;
     }
     function get_orig_input_file($concept_id, $what) //$what is 'taxon' 'occurrence'
     {

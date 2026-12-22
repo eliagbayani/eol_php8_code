@@ -21,6 +21,10 @@ namespace php_active_record;
        For Sheet edits the Data Managers haven't published on Zenodo yet: the checked Sheet becomes our local Terms file (TB_files, used by the pipelines),
        the old one kept as .bak_YYYY-MM-DD; TB_files/22776577.from_googlesheet.json records it, so the page says "the Google Sheet of <date>"
        instead of "differs from Zenodo". When they publish a new version, the usual download replaces it. No password: it uploads nothing.
+   - [Compare local DH to Zenodo] (Dec 22, 2026; its own section, the last row) = php generate_csv_new_model.php _ '{"task": "compare_local_DH_to_zenodo"}'
+       (ZenodoTraitBankAPI::compare_local_DH_to_zenodo(), run in-process): is our TraitBank Reference Hierarchy file, the one match_taxa_2DH reads
+       (DHConnLib_TB::DH_FILE), the file of Zenodo's latest version (concept 22776209)? By size and md5 (Zenodo's API gives them; ours computed).
+       Downloads nothing and changes nothing. No password.
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 ini_set('error_reporting', false);
@@ -29,6 +33,7 @@ $GLOBALS['ENV_DEBUG'] = false;
 require_library('connectors/ZenodoTraitBankAPI');
 require_library('connectors/GenerateTB_Files_Functions');
 require_library('connectors/TermsMaintenanceAPI');
+require_library('connectors/DHConnLib_TB'); // (Dec 22, 2026) DHConnLib_TB::DH_FILE, for [Compare local DH to Zenodo]
 
 $work_dir    = CONTENT_RESOURCE_LOCAL_PATH . "Terms_maintenance/";
 $sheet_url   = "https://docs.google.com/spreadsheets/d/" . TermsMaintenanceAPI::GOOGLE_SHEET_ID;
@@ -154,6 +159,41 @@ function changes_html($ret)
     }
     return $out . "</ul>";
 }
+const DH_COMPARE_COMMAND = 'php generate_csv_new_model.php _ \'{"task": "compare_local_DH_to_zenodo"}\''; // (Dec 22, 2026)
+function run_dh_compare()
+{   // (Dec 22, 2026) [Compare local DH to Zenodo] = DH_COMPARE_COMMAND, run in-process; returns array(result array or false, the printed output as plain text)
+    set_time_limit(0);
+    ob_start();
+    try { $func = new ZenodoTraitBankAPI(); $func->param = array(); $ret = $func->compare_local_DH_to_zenodo(); }
+    catch(\Throwable $e) { $ret = false; echo "\nERROR: " . $e->getMessage() . "\n"; }
+    $log = trim(strip_tags(str_replace(array('<br>', '<br/>', '<br />'), "\n", ob_get_clean())));
+    return array($ret, $log);
+}
+function dh_result_html($ret, $log)
+{   // (Dec 22, 2026) the result of [Compare local DH to Zenodo]: the task's own "Result:" line (SAME / DIFFERENT and how),
+    // then Zenodo's file(s) and ours side by side, the cells that differ from ours in red
+    if(!$ret) return "<p class='bad'><b>The comparison couldn't be made.</b> Nothing was downloaded or changed. See the log, or run this command in the container, in <code>update_resources/connectors</code>:</p>"
+                   . "<div class='cmd'><button type='button' onclick='copyCmd(this)'>Copy</button> <code>" . h(DH_COMPARE_COMMAND) . "</code></div>"
+                   . "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
+    $result = preg_match('/^Result: (.*)$/m', $log, $m) ? $m[1] : ($ret['same'] ? 'SAME.' : 'DIFFERENT.');
+    $out = "<p class='" . ($ret['same'] ? 'good' : 'bad') . "'>" . preg_replace('/^(SAME content\.|SAME\.|DIFFERENT\.)/', '<b>$1</b>', h($result)) . "</p>";
+    $url = "https://doi.org/10.5281/zenodo." . rawurlencode($ret['zenodo_record']);
+    $ours = basename($ret['local_file']);
+    $out .= "<table border='1' cellpadding='6' style='border-collapse:collapse; font-size:13px'>"
+          . "<tr><th></th><th>File</th><th>Size (bytes)</th><th>md5</th><th>Date</th></tr>";
+    foreach($ret['zenodo_files'] as $name => $z) {
+        $cmp = ($name === $ours || $name === $ret['zenodo_file']); // the Zenodo file compared with ours
+        $bad = function($differs) use ($cmp) { return $cmp && $differs ? " class='diff'" : ''; };
+        $out .= "<tr><td>Zenodo's latest (<a href='" . h($url) . "' target='_blank'>record " . h($ret['zenodo_record']) . "</a>)</td><td" . $bad($name !== $ours) . ">" . h($name) . "</td>"
+              . "<td" . $bad($z['size'] !== $ret['local_size']) . " style='text-align:right'>" . number_format($z['size']) . "</td>"
+              . "<td" . $bad($z['md5'] !== $ret['local_md5']) . "><code>" . h($z['md5']) . "</code></td><td>published " . h($ret['zenodo_published']) . "</td></tr>";
+    }
+    $out .= "<tr><td>Ours (local)</td><td>" . h($ours) . "</td><td style='text-align:right'>" . number_format($ret['local_size']) . "</td>"
+          . "<td><code>" . h($ret['local_md5']) . "</code></td><td>modified " . h($ret['local_modified']) . "</td></tr></table>";
+    $out .= "<p><small>Zenodo's latest version: <a href='" . h($url) . "' target='_blank'>" . h($ret['zenodo_title']) . "</a>. Our file: <code>" . h($ret['local_file']) . "</code>."
+          . " Nothing was downloaded or changed: this button only compares.</small></p>";
+    return $out . "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
+}
 function part($log, $from, $to = null)
 {   // the text of $log from the line starting with $from, up to (not including) the line starting with $to
     $i = strpos("\n$log", "\n$from"); if($i === false) return '';
@@ -164,7 +204,12 @@ function part($log, $from, $to = null)
 
 $action = $_POST['action'] ?? '';
 $out = ''; // the result HTML
-if($action == 'check') {
+$dh_out = ''; // (Dec 22, 2026) the result of [Compare local DH to Zenodo], shown in its own section (the last row)
+if($action == 'compare_dh') {
+    [$dh_ret, $dh_log] = run_dh_compare();
+    $dh_out = dh_result_html($dh_ret, $dh_log);
+}
+elseif($action == 'check') {
     [$ret, $log] = run_task($api_class, array('task' => 'update_terms_from_googlesheet', 'dry_run_YN' => 1));
     if(!$ret) $out .= "<p class='bad'><b>The check could not run.</b> See the log below.</p>";
     else {
@@ -282,6 +327,7 @@ elseif($action == 'upload') {
     body { font-family: Arial, sans-serif; }
     pre { background: #f4f4f4; padding: 10px; white-space: pre-wrap; word-break: break-all; font-size: 13px; text-align: left; }
     .bad { color: #b00000; } .good { color: #006400; }
+    td.diff { color: #b00000; font-weight: bold; } /* [Compare local DH to Zenodo]: a Zenodo value that differs from ours */
     /* buttons: one shape; [Download] links gray; form submissions blue, so "this runs something" stands apart */
     a.button, button, input[type=submit] { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 28px; padding: 0 12px;
         font: 14px Arial, sans-serif; vertical-align: middle; border: 1px solid #888; border-radius: 3px;
@@ -357,6 +403,22 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
         }
         ?>
         </details>
+    </td></tr>
+    <!-- (Dec 22, 2026) a section of its own: the TraitBank Reference Hierarchy (DH), not the Terms -->
+    <tr id="dh"><td>
+        <div style="text-align:center"><b>TraitBank Reference Hierarchy</b></div><br>
+        <small>The button <b>[Compare local DH to Zenodo]</b> compares our local hierarchy file, the one the pipelines' taxon matching reads (match_taxa_2DH:
+        <code><?php echo h(DHConnLib_TB::DH_FILE) ?></code>), with the file of Zenodo's latest version
+        (<a href="https://zenodo.org/records/22776209" target="_blank">TraitBank Reference Hierarchy</a>, concept 22776209), by size and md5.
+        It downloads nothing and changes nothing.</small><br><br>
+        <div style="text-align:center">
+        <form method="post" action="main.php#dh" style="margin:0" onsubmit="this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';">
+            <input type="hidden" name="action" value="compare_dh">
+            <input type="submit" value="Compare local DH to Zenodo">
+            <span style="display:none; color:#008000; font-weight:bold"> Comparing with Zenodo. This takes about 15 seconds<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
+        </form>
+        </div>
+        <?php echo $dh_out; ?>
     </td></tr>
 </table>
 </body></html>

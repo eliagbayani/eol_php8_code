@@ -1820,7 +1820,9 @@ class ZenodoTraitBankAPI
            no cache), and ours are computed here (md5_file: a few seconds for the 1.2 GB file).
            Same = same size and MD5 as Zenodo's file of the same name. If the latest version has no file of that name (e.g. a new
            tbHierarchyV093.tsv), ours is compared with each of its files, and the result says so.
-           Returns array('same', 'zenodo_record', 'zenodo_file', 'zenodo_size', 'zenodo_md5', 'local_file', 'local_size', 'local_md5'), or false. */
+           Returns array('same', 'zenodo_record', 'zenodo_file', 'zenodo_size', 'zenodo_md5', 'local_file', 'local_size', 'local_md5',
+           'zenodo_title', 'zenodo_published', 'zenodo_files' (name => size, md5), 'local_modified'), or false.
+           Also a button on the Terms Maintenance page (applications/terms_maintenance/main.php): [Compare local DH to Zenodo]. */
         require_library('connectors/DHConnLib_TB');
         $concept_id = 22776209;
         $file = trim((string) @$this->param['file']);
@@ -1839,7 +1841,9 @@ class ZenodoTraitBankAPI
         $md5 = md5_file($file);
         echo "\n  [$name] " . number_format($size) . " bytes, md5 $md5\n";
         $ret = array('same' => false, 'zenodo_record' => (string) $latest['id'], 'zenodo_file' => '', 'zenodo_size' => null, 'zenodo_md5' => '',
-                     'local_file' => $file, 'local_size' => $size, 'local_md5' => $md5);
+                     'local_file' => $file, 'local_size' => $size, 'local_md5' => $md5,
+                     'zenodo_title' => (string) $latest['title'], 'zenodo_published' => (string) $latest['publication_date'], 'zenodo_files' => $zfiles,
+                     'local_modified' => date('Y-m-d H:i', filemtime($file)));
         if (isset($zfiles[$name])) {
             $z = $zfiles[$name];
             $ret['zenodo_file'] = $name; $ret['zenodo_size'] = $z['size']; $ret['zenodo_md5'] = $z['md5'];

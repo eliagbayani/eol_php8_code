@@ -321,6 +321,8 @@ class DwCA_MatchTaxa2DH_Functions
              TB_dwca:     23072351_Corals-with-hC_neo4j_1_eolID -> TB_files/23072351_Corals_TraitBank/neo4j_analyzed/23072351_Corals_name_matching_stats_[date].txt
              legacy_dwca: fishbase-with-hC_neo4j_1_eolID        -> TB_files_from_DwCA/FishBase_TraitBank/neo4j_analyzed/fishbase_name_matching_stats_[date].txt
            Always written (a run always has stats); it starts with when this run was. A re-run on the same day replaces it; other days' files are kept.
+           (Dec 22, 2026) The Data Managers' datasets: generate_TB_files then adds its taxonKeys table at the end (our Taxon.tsv vs their taxon.tsv:
+           GenerateTB_Files_Functions::write_taxonKey_results()); a re-run of this step drops it until generate_TB_files runs again.
            Returns the file, or false (a WARNING only: the run goes on). */
         require_library('connectors/AnalyzeMoF_API');
         $dir = AnalyzeMoF_API::analyzed_folder($this->resource_id);

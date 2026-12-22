@@ -23,6 +23,8 @@ taxonMap 'auto', taxonRemarks "orthographic variant of [DH name]". DH stems are 
 The STATS block at the end of the log is also saved as a text file (Dec 22, 2026), in the dataset's neo4j_analyzed/ folder (next to analyze_MoF's reports):
   TB_dwca:     TB_files/23072351_Corals_TraitBank/neo4j_analyzed/23072351_Corals_name_matching_stats_YYYY-MM-DD.txt
   legacy_dwca: TB_files_from_DwCA/FishBase_TraitBank/neo4j_analyzed/fishbase_name_matching_stats_YYYY-MM-DD.txt
+  The Data Managers' datasets (TB_dwca): generate_TB_files.php adds a taxonKeys table at its end (Dec 22, 2026): per taxonMap, how many taxa
+  kept the Data Managers' taxonKey, got ours, or had theirs replaced by ours.
 
 These ff. workspaces work together:
 - generate_higherClassification_8.code-workspace

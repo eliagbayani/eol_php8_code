@@ -77,6 +77,112 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from Taxon.tsv
         self::write_to_text($save, 'Taxon');
     }
+    function taxonKey_results($raw_taxa, $taxon_file)
+    {   /* (Dec 22, 2026) what our script did with each taxon's taxonKey: our Taxon.tsv ($taxon_file) vs the Data Managers' taxon.tsv
+           ($raw_taxa: get_orig_input_file($concept_id, 'taxon'), keyed by taxonID), taxon by taxonID. taxonMap in our Taxon.tsv (buildup_taxon()):
+             'man'  = their key, never overwritten (given as 'man', or several IDs)
+             blank  = our script assigned no key: theirs is kept (or blank, if they gave none)
+             'auto' = our script assigned the key: the same as theirs, theirs was blank, or replaced by ours
+           Returns the counts, or false (no Taxon.tsv). */
+        $n = array('man' => 0, 'man changed' => 0, 'none kept' => 0, 'none blank' => 0, 'none changed' => 0,
+                   'same' => 0, 'they gave none' => 0, 'replaced' => 0, 'other' => array(), 'total' => 0, 'not in raw' => 0, 'raw' => count((array) $raw_taxa));
+        $norm = function($k) { // several IDs: written as buildup_taxon() writes them, e.g. '2719049|2719054|' -> '2719049|2719054'
+            $k = trim((string) $k);
+            return strpos($k, '|') === false ? $k : implode('|', array_values(array_filter(array_map('trim', explode('|', $k)), 'strlen')));
+        };
+        if(!($fh = @fopen($taxon_file, 'r'))) return false;
+        $h = explode("\t", rtrim((string) fgets($fh), "\r\n"));
+        while(($line = fgets($fh)) !== false) {
+            if(trim($line) === '') continue;
+            $r = array_combine($h, array_slice(array_pad(explode("\t", rtrim($line, "\r\n")), count($h), ''), 0, count($h)));
+            $n['total']++;
+            $id = (string) $r['taxonID'];
+            if(!isset($raw_taxa[$id])) { $n['not in raw']++; continue; }
+            $theirs = $norm(@$raw_taxa[$id]['taxonKey']); $ours = trim((string) @$r['taxonKey']); $map = trim((string) @$r['taxonMap']);
+            if($map === 'man')      $n[$ours === $theirs ? 'man' : 'man changed']++;
+            elseif($map === '')     $n[$ours !== $theirs ? 'none changed' : ($theirs === '' ? 'none blank' : 'none kept')]++;
+            elseif($map === 'auto') $n[$ours === $theirs ? 'same' : ($theirs === '' ? 'they gave none' : 'replaced')]++;
+            else $n['other'][$map] = (@$n['other'][$map] ?: 0) + 1;
+        }
+        fclose($fh);
+        return $n;
+    }
+    function taxonKey_results_text($n)
+    {   // (Dec 22, 2026) the counts of taxonKey_results() as a table; the rows "No key assigned", "same" and "different" always, the others when they have taxa
+        $f = function($x) { return number_format($x); };
+        $are = function($x) { return $x == 1 ? 'is' : 'are'; };
+        $all = function($x) { return $x == 1 ? '' : 'all '; }; // "all 371 are ...", but "1 is ..."
+        $rows = array();
+        if($n['man'] || $n['man changed'])
+            $rows[] = array("The Data Managers' key", 'man', $f($n['man'] + $n['man changed']),
+                            $n['man changed'] ? $f($n['man']) . " " . $are($n['man']) . " theirs, as given; " . $f($n['man changed']) . " CHANGED" : $all($n['man']) . $f($n['man']) . " " . $are($n['man']) . " theirs, as given");
+        $parts = array();
+        if($n['none kept'])    $parts[] = $f($n['none kept'])  . " " . $are($n['none kept']) . " the Data Managers' key, unchanged";
+        if($n['none blank'])   $parts[] = $f($n['none blank']) . " " . $are($n['none blank']) . " blank (they gave none)";
+        if($n['none changed']) $parts[] = $f($n['none changed']) . " CHANGED (not the Data Managers' key)";
+        $none = $n['none kept'] + $n['none blank'] + $n['none changed'];
+        $rows[] = array('No key assigned', 'blank', $f($none), !$parts ? '-' : (count($parts) == 1 && !$n['none changed'] ? $all($none) . $parts[0] : implode('; ', $parts)));
+        $rows[] = array('Key assigned, same as theirs', 'auto', $f($n['same']), 'same as theirs');
+        if($n['they gave none']) $rows[] = array('Key assigned, they gave none', 'auto', $f($n['they gave none']), 'ours');
+        $rows[] = array('Key assigned, different from theirs', 'auto', $f($n['replaced']), 'replaced by ours');
+        foreach($n['other'] as $map => $c) $rows[] = array('Other taxonMap value', $map, $f($c), 'not a value our script writes');
+        $out = self::box_table(array("Our script's result", 'taxonMap', 'Taxa', 'taxonKey in Taxon.tsv'), $rows);
+        $out .= "Total: " . $f($n['total']) . " taxa in our Taxon.tsv; the Data Managers' taxon.tsv: " . $f($n['raw'])
+              . ($n['not in raw'] ? "; " . $f($n['not in raw']) . " of ours not in theirs (by taxonID)" : '') . "\n";
+        return $out;
+    }
+    function box_table($headers, $rows)
+    {   // (Dec 22, 2026) a text table with box-drawing lines (UTF-8): the headers centered, the cells left-aligned, a line between rows
+        $w = array();
+        foreach(array_merge(array($headers), $rows) as $r) foreach(array_values($r) as $i => $c) $w[$i] = max(@$w[$i] ?: 0, mb_strlen((string) $c));
+        $line = function($l, $m, $r) use ($w) { return $l . implode($m, array_map(function($x) { return str_repeat('─', $x + 2); }, $w)) . $r . "\n"; };
+        $cells = function($r, $center) use ($w) {
+            $o = '│';
+            foreach($w as $i => $x) { $c = (string) @$r[$i]; $pad = $x - mb_strlen($c); $left = $center ? intdiv($pad, 2) : 0;
+                                      $o .= ' ' . str_repeat(' ', $left) . $c . str_repeat(' ', $pad - $left) . ' │'; }
+            return $o . "\n";
+        };
+        $out = $line('┌', '┬', '┐') . $cells(array_values($headers), true);
+        foreach($rows as $r) $out .= $line('├', '┼', '┤') . $cells(array_values($r), false);
+        return $out . $line('└', '┴', '┘');
+    }
+    function write_taxonKey_results()
+    {   /* (Dec 22, 2026) the taxonKeys table (taxonKey_results_text()) of this run, printed and added at the end of the dataset's newest
+           name matching stats file, written by match_taxa_2DH (DwCA_MatchTaxa2DH_Functions::write_name_matching_stats()), e.g.
+           TB_files/22943466_Sexual_Syst_and_Char_TraitBank/neo4j_analyzed/22943466_Sexual_Syst_and_Char_name_matching_stats_2026-12-22.txt.
+           A table already there (an earlier run of this step) is replaced, never added twice. No such file (match_taxa_2DH last ran before
+           Dec 22, 2026): one is made, dated today, with only this table. The Data Managers' datasets only (a concept_id).
+           Returns the file, or false (a WARNING only: the run goes on). */
+        if(!$this->concept_id) return false;
+        $base = preg_replace('/_TraitBank$/', '', (string) $this->resource_id); // e.g. 22943466_Sexual_Syst_and_Char_TraitBank -> 22943466_Sexual_Syst_and_Char
+        $taxon_file = $this->TB_folder . "/$this->resource_id/input_files/Taxon.tsv";
+        if(!$this->orig_taxon_input_file || !is_file($taxon_file) || !($n = self::taxonKey_results($this->orig_taxon_input_file, $taxon_file))) {
+            echo "\nWARNING: no taxonKeys table: our Taxon.tsv or the Data Managers' taxon.tsv is missing\n"; return false;
+        }
+        $section = "----------taxonKeys in Taxon.tsv----------[" . date('D Y-m-d h:i:s A') . "]\n"
+                 . "generate_TB_files: our Taxon.tsv vs the Data Managers' taxon.tsv, taxon by taxonID\n"
+                 . self::taxonKey_results_text($n) . "----------taxonKeys end----------\n";
+        echo "\n" . $section;
+        require_library('connectors/AnalyzeMoF_API');
+        $dir = AnalyzeMoF_API::analyzed_folder($base);
+        $prefix = "{$base}_name_matching_stats_";
+        $files = array();
+        if(is_dir($dir)) foreach(scandir($dir) ?: array() as $f) if(strpos($f, $prefix) === 0 && preg_match('/_\d{4}-\d{2}-\d{2}\.txt$/', $f)) $files[] = $f;
+        sort($files); // the date in the name: the newest is last
+        if($files) {
+            $file = "$dir/" . end($files);
+            $text = preg_replace('/\n*----------taxonKeys in Taxon\.tsv----------.*?----------taxonKeys end----------\n?/s', '', (string) file_get_contents($file));
+            $text = rtrim($text, "\n") . "\n\n" . $section;
+        }
+        else {
+            if(!is_dir($dir) && !@mkdir($dir, 0775, true)) { echo "WARNING: cannot add the taxonKeys table: cannot make the folder [$dir]\n"; return false; }
+            $file = "$dir/{$prefix}" . date('Y-m-d') . ".txt";
+            $text = Functions::report_header(array("Dataset: $base", "(No name matching stats of match_taxa_2DH here: only the taxonKeys table)")) . "\n" . $section;
+        }
+        if(@file_put_contents($file, $text) === false) { echo "WARNING: cannot write the taxonKeys table to [$file]\n"; return false; }
+        echo "taxonKeys table: in the name matching stats [$file]\n";
+        return $file;
+    }
     function write_Occurrence_input_file_FROM_DwCA($occur_info) //not used atm
     {   //print_r($occur_info); exit("\nelix 1\n");
         /*Array(

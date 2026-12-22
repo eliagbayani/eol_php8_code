@@ -94,6 +94,8 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
             echo "\n\n----------STATS----------[".date('D Y-m-d h:i:s A')."]";
             $row_counts = $this->list_files_row_counts($this->concept_id); //print_r($row_counts);
             echo "\n----------STATS end----------\n";
+            // (Dec 22, 2026) what our script did with each taxonKey (ours vs the Data Managers'), added to the name matching stats file
+            $this->write_taxonKey_results();
         }
 
         // $this->archive_builder->finalize(TRUE); //copied template

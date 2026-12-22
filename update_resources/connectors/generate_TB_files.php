@@ -3,6 +3,9 @@ namespace php_active_record;
 /* Generates the TraitBank input files.  Also, this analyzes the MoF extension
 php generate_TB_files.php _ '{"resource_id": "TreatmentBank_TraitBank_1_0", "resource_type": ""}' # we may NOT need this for legacy DwCA
 php generate_TB_files.php _ '{"resource_id": "22943003_Palm_TraitBank_1_0"}' # only for TB datasets
+(Dec 22, 2026) The Data Managers' datasets: a taxonKeys table (our Taxon.tsv vs their taxon.tsv, per taxonMap: 'man', blank = no key assigned by
+our script, 'auto') is printed and added at the end of the dataset's newest name matching stats file (written by match_taxa_2DH.php), e.g.
+TB_files/22943466_Sexual_Syst_and_Char_TraitBank/neo4j_analyzed/22943466_Sexual_Syst_and_Char_name_matching_stats_2026-12-22.txt
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");
 // /* during development

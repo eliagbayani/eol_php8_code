@@ -1195,7 +1195,7 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         // (Dec 11, 2026) and sources.tsv.gz, uploaded from now on: preferred over the .zip (the order of ZIPPED_ZENODO_FILES)
         $keys = array(); foreach($latest['files'] as $f) $keys[basename($f['key'])] = $f;
         foreach($this->zipped_zenodo_names($concept_id, 'sources.tsv') as $name) if(isset($keys[$name])) { $zfile = $keys[$name]; break; }
-        if(!$zfile) { echo "\nERROR: Zenodo's latest version (record {$latest['id']}) has no sources.tsv.gz, sources.tsv.zip, sources.tsv (nor references.tsv, its old name)\n"; return false; }
+        if(!$zfile) { echo "\nERROR: Zenodo's latest version (record {$latest['id']}) has no source.tsv.gz, sources.tsv.gz, sources.tsv.zip, sources.tsv (nor references.tsv, its old name)\n"; return false; }
         $zipped = str_ends_with(basename($zfile['key']), '.zip') || str_ends_with(basename($zfile['key']), '.gz'); // compressed: .zip or .gz
         if(!$zipped && basename($zfile['key']) != 'sources.tsv') echo "\nNOTE: Zenodo's latest version still has the old name [" . basename($zfile['key']) . "]: compared with our sources.tsv\n";
 
@@ -1347,6 +1347,11 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         (Dec 7, 2026) A file in ZIPPED_ZENODO_FILES, e.g. our master sources.tsv, is zipped first and uploaded as sources.tsv.zip;
         the plain sources.tsv (and references.tsv, its old name) is removed from the new version. Our local file stays sources.tsv.
         (Dec 11, 2026) The master is now uploaded gzipped, as sources.tsv.gz; the older sources.tsv.zip is removed from the new version too.
+        (Dec 24, 2026) Every file is uploaded gzipped, under its new name (the Data Managers' convention: lower case, singular): the master as
+        source.tsv.gz (ZIPPED_ZENODO_FILES), any other file by zenodo_upload_name(), e.g. a dataset's traits.tsv as trait.tsv.gz. The latest
+        version's files of the same name (old names, plain or gzipped, e.g. sources.tsv.gz, traits.tsv, Traits.tsv.gz) are removed from the new version.
+        If the latest version has a checksums.sha256 (e.g. one step 8 uploaded), a refreshed one goes with the file: its lines for the files
+        that stay are kept, the replaced names' lines are dropped, and the new file's line is added (the SHA-256 of what the .gz unzips to).
         Returns the result of upload_new_version_to_zenodo(), or false. */
         $concept_id = trim((string) ($this->param['concept_id'] ?? ''));
         if(!ctype_digit($concept_id)) { echo "\nERROR: concept_id is required, e.g. php do_reference_mtce.php _ '{\"task\": \"upload_file_toZenodo\", \"concept_id\": \"22776838\"}'\n"; return false; }
@@ -1378,8 +1383,9 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
         if(!empty($this->param['dry_run_YN'])) $options['dry_run'] = true; // only says what would be done on Zenodo
 
         // (Dec 7, 2026) zipped upload: sources.tsv -> sources.tsv.zip (a temp file); the plain file and its old names leave the new version
+        // (Dec 24, 2026) every file, gzipped under its new name: e.g. sources.tsv -> source.tsv.gz, traits.tsv -> trait.tsv.gz
         $upload_file = $local_file; $tmp_dir = null;
-        if($zip_name = $this->zipped_zenodo_name($concept_id, basename($local_file))) {
+        if($zip_name = $this->zipped_zenodo_name($concept_id, basename($local_file)) ?: self::zenodo_upload_name(basename($local_file))) {
             $tmp_dir = sys_get_temp_dir() . "/zenodo_upload_" . getmypid() . "_" . mt_rand();
             if(!mkdir($tmp_dir, 0775, true)) { echo "\nERROR: Cannot create a temp folder [$tmp_dir]. Nothing was uploaded.\n"; return false; }
             $upload_file = "$tmp_dir/$zip_name";
@@ -1388,13 +1394,27 @@ class ReferenceMaintenanceAPI extends GenerateTB_Files_Functions
             $keys = array_map('basename', array_column($latest['files'] ?? array(), 'key'));
             $plain = array_merge(array(basename($local_file)), array_keys(array_filter(self::RENAMED_ZENODO_FILES[$concept_id] ?? array(), fn($new) => $new === basename($local_file))),
                                  array_slice($this->zipped_zenodo_names($concept_id, basename($local_file)), 1)); // (Dec 11, 2026) e.g. the older sources.tsv.zip
-            foreach($plain as $name) if(in_array($name, $keys) && !in_array($name, $options['remove_files'] ?? array())) {
+            foreach($keys as $k) if($k !== $zip_name && self::zenodo_upload_name($k) === $zip_name) $plain[] = $k; // (Dec 24, 2026) e.g. sources.tsv.gz, Traits.tsv.gz, traits.tsv
+            foreach(array_unique($plain) as $name) if($name !== $zip_name && in_array($name, $keys) && !in_array($name, $options['remove_files'] ?? array())) {
                 $options['remove_files'][] = $name;
                 echo "[$name] will be removed from the new version (replaced by [$zip_name])\n";
             }
+            // (Dec 24, 2026) a checksums.sha256 in the latest version would be out of date: refreshed (see the doc above)
+            if(($sums = $this->read_published_checksums($latest)) === false) { @unlink($upload_file); @rmdir($tmp_dir); echo "ERROR: Zenodo's latest version has a checksums.sha256 that can't be read, so it can't be refreshed. Nothing was uploaded.\n"; return false; }
+            if($sums) {
+                $unz = fn($n) => preg_replace('/\.(gz|zip)$/i', '', $n); // the names checksums.sha256 lists are the unzipped ones
+                $gone = array_map($unz, array_merge(array($zip_name), $options['remove_files'] ?? array()));
+                $lines = array();
+                foreach($sums as $name => $h) if(!in_array($name, $gone, true)) $lines[] = "$h  $name";
+                $lines[] = self::file_sha256($local_file) . "  " . $unz($zip_name);
+                $check_file = "$tmp_dir/checksums.sha256";
+                if(file_put_contents($check_file, implode("\n", $lines) . "\n") === false) { @unlink($upload_file); @rmdir($tmp_dir); echo "ERROR: Cannot write [$check_file]. Nothing was uploaded.\n"; return false; }
+                $options['also_files'][] = $check_file;
+                echo "checksums.sha256 refreshed: " . implode(', ', array_map(fn($l) => substr($l, 66), $lines)) . " (was: " . implode(', ', array_keys($sums)) . ")\n";
+            }
         }
         $ret = $this->upload_new_version_to_zenodo($concept_id, $upload_file, $options);
-        if($tmp_dir) { @unlink($upload_file); @rmdir($tmp_dir); }
+        if($tmp_dir) { foreach(glob("$tmp_dir/*") as $f) @unlink($f); @rmdir($tmp_dir); }
         if(!empty($options['dry_run'])) return $ret;
 
         // after publishing, our local file IS the latest version -> record it, so the next upload isn't stopped by check 2

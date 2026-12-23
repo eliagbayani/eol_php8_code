@@ -30,6 +30,8 @@ php generate_csv_new_model.php _ '{"task": "compare_local_DH_to_zenodo", "file":
     - (Dec 22, 2026) Is our local TraitBank Reference Hierarchy file, the one match_taxa_2DH reads (DHConnLib_TB::DH_FILE:
       from_Zenodo/TraitBank_Reference_Hierarchy/tbHierarchyV092.tsv), the latest version on Zenodo (concept 22776209)?
       Nothing is downloaded and nothing is changed: Zenodo's API gives each file's size and MD5 (asked fresh); ours are computed (a few seconds).
+      (Dec 24, 2026) A gzipped file on Zenodo (the new convention, e.g. hierarchy.tsv.gz) is streamed and unzipped in memory, never saved,
+      and compared by what it unzips to (size and MD5).
       Prints SAME or DIFFERENT (and how). "file": check another local file instead (absolute, or under the resources folder), e.g. a downloaded copy.
 
 php generate_csv_new_model.php _ '{"task": "save_orig_input_files"}'

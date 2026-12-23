@@ -32,7 +32,8 @@ php do_terms_mtce.php _ '{"task": "apply_googlesheet_to_local"}'                
     - Step 4: any ERROR -> report CONTENT_RESOURCE_LOCAL_PATH/Terms_maintenance/Terms_file_errors_YYYY-MM-DD-HH-MM.tsv
       (severity, check, sheet_row, uri, name, type, field, value, message; sheet_row as in the Google Sheet, header = row 1),
       to be emailed to the data manager. Nothing is uploaded.
-    - Step 5: QC passed -> terms.tsv is uploaded to Zenodo as terms_1.0.tsv, a new version (draft unless "publish": 1).
+    - Step 5: QC passed -> terms.tsv is uploaded to Zenodo as term.tsv.gz, a new version (draft unless "publish": 1).
+      (Dec 24, 2026: gzipped, the Data Managers' convention; was the plain terms_1.0.tsv, which leaves the new version. Our local copy stays terms_1.0.tsv.)
       Its description gets "-(auto uploaded by Terms Maintenance MM-DD-YYYY)-" at the bottom (earlier such lines are kept).
       Then refresh our local copy: php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 1, "task": "download_only", "what": "Main:Terms file"}'
     - Web page (check + [Download] the report + [Upload to Zenodo], which publishes; the upload needs TERMS_MTCE_PASSWORD from config/environments/<env>.php):

@@ -74,16 +74,16 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $save['taxonRemarks'] = ''; //@$taxon_info['taxonRemarks']; works but per Katja should be blank
         $save['source'] = @$taxon_info['source'];
         */
-        if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from Taxon.tsv
+        if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from taxon.tsv
         self::write_to_text($save, 'Taxon');
     }
     function taxonKey_results($raw_taxa, $taxon_file)
-    {   /* (Dec 22, 2026) what our script did with each taxon's taxonKey: our Taxon.tsv ($taxon_file) vs the Data Managers' taxon.tsv
-           ($raw_taxa: get_orig_input_file($concept_id, 'taxon'), keyed by taxonID), taxon by taxonID. taxonMap in our Taxon.tsv (buildup_taxon()):
+    {   /* (Dec 22, 2026) what our script did with each taxon's taxonKey: our taxon.tsv ($taxon_file) vs the Data Managers' taxon.tsv
+           ($raw_taxa: get_orig_input_file($concept_id, 'taxon'), keyed by taxonID), taxon by taxonID. taxonMap in our taxon.tsv (buildup_taxon()):
              'man'  = their key, never overwritten (given as 'man', or several IDs)
              blank  = our script assigned no key: theirs is kept (or blank, if they gave none)
              'auto' = our script assigned the key: the same as theirs, theirs was blank, or replaced by ours
-           Returns the counts, or false (no Taxon.tsv). */
+           Returns the counts, or false (no taxon.tsv). */
         $n = array('man' => 0, 'man changed' => 0, 'none kept' => 0, 'none blank' => 0, 'none changed' => 0,
                    'same' => 0, 'they gave none' => 0, 'replaced' => 0, 'other' => array(), 'total' => 0, 'not in raw' => 0, 'raw' => count((array) $raw_taxa));
         $norm = function($k) { // several IDs: written as buildup_taxon() writes them, e.g. '2719049|2719054|' -> '2719049|2719054'
@@ -126,8 +126,8 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         if($n['they gave none']) $rows[] = array('Key assigned, they gave none', 'auto', $f($n['they gave none']), 'ours');
         $rows[] = array('Key assigned, different from theirs', 'auto', $f($n['replaced']), 'replaced by ours');
         foreach($n['other'] as $map => $c) $rows[] = array('Other taxonMap value', $map, $f($c), 'not a value our script writes');
-        $out = self::box_table(array("Our script's result", 'taxonMap', 'Taxa', 'taxonKey in Taxon.tsv'), $rows);
-        $out .= "Total: " . $f($n['total']) . " taxa in our Taxon.tsv; the Data Managers' taxon file: " . $f($n['raw'])
+        $out = self::box_table(array("Our script's result", 'taxonMap', 'Taxa', 'taxonKey in taxon.tsv'), $rows);
+        $out .= "Total: " . $f($n['total']) . " taxa in our taxon.tsv; the Data Managers' taxon file: " . $f($n['raw'])
               . ($n['not in raw'] ? "; " . $f($n['not in raw']) . " of ours not in theirs (by taxonID)" : '') . "\n";
         return $out;
     }
@@ -156,13 +156,13 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
            Returns the file, or false (a WARNING only: the run goes on). */
         if(!$this->concept_id) return false;
         $base = preg_replace('/_TraitBank$/', '', (string) $this->resource_id); // e.g. 22943466_Sexual_Syst_and_Char_TraitBank -> 22943466_Sexual_Syst_and_Char
-        $taxon_file = $this->TB_folder . "/$this->resource_id/input_files/Taxon.tsv";
-        if(!is_file($taxon_file)) { echo "\nWARNING: no taxonKeys table: our Taxon.tsv is missing\n"; return false; }
+        $taxon_file = $this->TB_folder . "/$this->resource_id/input_files/" . (self::find_data_file($this->TB_folder . "/$this->resource_id/input_files", 'taxon') ?? 'taxon.tsv'); // (Dec 24, 2026) taxon.tsv (was Taxon.tsv)
+        if(!is_file($taxon_file)) { echo "\nWARNING: no taxonKeys table: our taxon.tsv is missing\n"; return false; }
         if(!($src = self::taxonKey_results_source())) return false;
         [$raw_taxa, $label, $note] = $src;
         if(!$raw_taxa || !($n = self::taxonKey_results($raw_taxa, $taxon_file))) { echo "\nWARNING: no taxonKeys table: the Data Managers' taxon file ($label) has no rows\n"; return false; }
-        $section = "----------taxonKeys in Taxon.tsv----------[" . date('D Y-m-d h:i:s A') . "]\n"
-                 . "generate_TB_files: our Taxon.tsv vs the Data Managers' taxon file of $label, taxon by taxonID" . ($note !== '' ? " ($note)" : '') . "\n"
+        $section = "----------taxonKeys in taxon.tsv----------[" . date('D Y-m-d h:i:s A') . "]\n"
+                 . "generate_TB_files: our taxon.tsv vs the Data Managers' taxon file of $label, taxon by taxonID" . ($note !== '' ? " ($note)" : '') . "\n"
                  . self::taxonKey_results_text($n) . "----------taxonKeys end----------\n";
         echo "\n" . $section;
         require_library('connectors/AnalyzeMoF_API');
@@ -173,7 +173,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         sort($files); // the date in the name: the newest is last
         if($files) {
             $file = "$dir/" . end($files);
-            $text = preg_replace('/\n*----------taxonKeys in Taxon\.tsv----------.*?----------taxonKeys end----------\n?/s', '', (string) file_get_contents($file));
+            $text = preg_replace('/\n*----------taxonKeys in [Tt]axon\.tsv----------.*?----------taxonKeys end----------\n?/s', '', (string) file_get_contents($file)); // (Dec 24, 2026) [Tt]: tables written before the new names too
             $text = rtrim($text, "\n") . "\n\n" . $section;
         }
         else {
@@ -186,10 +186,10 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         return $file;
     }
     private function taxonKey_results_source()
-    {   /* (Dec 22, 2026) the Data Managers' taxon rows to compare our Taxon.tsv with (write_taxonKey_results()):
+    {   /* (Dec 22, 2026) the Data Managers' taxon rows to compare our taxon.tsv with (write_taxonKey_results()):
            array(rows keyed by taxonID, 'record N', a note or ''), or false (a WARNING is printed).
            Our raw copy (input_files/, its record in TB_files/<concept_id>.record_id) is the Data Managers' version, except after we publish:
-           then it is our own version (ZenodoTraitBankAPI::version_is_ours()), our Taxon.tsv itself, and compared with it every key would be
+           then it is our own version (ZenodoTraitBankAPI::version_is_ours()), our taxon.tsv itself, and compared with it every key would be
            "the same as theirs". Theirs is then the record our version was converted from ("converted from record: N" in its description):
            that record's taxon file (.tsv, else .txt; plain, else .gz or .zip) is downloaded to temp/, its MD5 checked, read, and deleted. */
         $f = $this->TB_folder . "/$this->concept_id.record_id";
@@ -378,7 +378,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
             $m['measurementValue'] = '';
             foreach(array('associationID', 'associationType', 'targetOccurrenceID') as $c) unset($m[$c]);
             $measurements[] = array_merge($m, $target);
-            @$this->debug_counts['association rows written to Traits.tsv']++;
+            @$this->debug_counts['association rows written to trait.tsv']++;
         }
         foreach($measurements as $m) { //print_r($m); exit;
             /*Array(
@@ -409,7 +409,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
                 }
             }
 
-            // /* working OK but decided not to show old_taxonKey in Traits.tsv
+            // /* working OK but decided not to show old_taxonKey in trait.tsv
             if($this->with_old_taxonKey_valuesYN) {
                 if(!in_array('old_taxonKey', $headers)) $headers[] = 'old_taxonKey';         //copied template
                 $headers = $this->insert_array($headers, 'old_taxonKey', 'taxonKey');
@@ -442,7 +442,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
                 // elseif($field == 'bodyPart')    $save['bodyPart']   = @$occur['bodyPart'];
 
                 // (Nov 30, 2026) lifeStage, sex, bodyPart: from the MoF row (ConvertNewModel_2DwCA keeps them there, Oct 16), else from its occurrence:
-                // the jobs' metadata_recoding step (resource_utility.php) moves them to occurrence_specific.tab, so Traits.tsv had them all blank since early Nov.
+                // the jobs' metadata_recoding step (resource_utility.php) moves them to occurrence_specific.tab, so trait.tsv had them all blank since early Nov.
                 elseif(in_array($field, array('lifeStage', 'sex', 'bodyPart'))) $save[$field] = ((string) @$m[$field] !== '') ? $m[$field] : (string) @$occur[$field];
 
                 else                            $save[$field] = @$m[$field];
@@ -472,15 +472,16 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
             $save['bodyPart']   = @$occur['bodyPart'];
             */
             // (Dec 22, 2026) a value the convert took from the Data Managers' occurrences file (e.g. Biochemistry's measurementUnit, measurementRemarks,
-            // or bodyPart via its occurrence) is left out: Traits.tsv stays as the Data Managers gave it. Occurrences.tsv carries those values.
+            // or bodyPart via its occurrence) is left out: trait.tsv stays as the Data Managers gave it. occurrence.tsv carries those values.
             foreach(@$this->occ_filled[(string) $m['measurementID']] ?: array() as $field => $blank) if(array_key_exists($field, $save)) $save[$field] = '';
-            if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from Traits.tsv
+            if(isset($save['old_taxonKey'])) unset($save['old_taxonKey']); //one place to exclude old_taxonKey from trait.tsv
             self::write_to_text($save, 'Traits');
         }
     }
+    const TB_FILE_NAMES = array('Taxon' => 'taxon.tsv', 'Traits' => 'trait.tsv', 'Occurrences' => 'occurrence.tsv'); // (Dec 24, 2026) the new names (were Taxon.tsv, Traits.tsv, Occurrences.tsv), as on Zenodo without .gz
     private function write_to_text($rec, $kind)
     {
-        $file = $this->TB_folder . "/$this->resource_id/input_files/$kind.tsv"; 
+        $file = $this->TB_folder . "/$this->resource_id/input_files/" . (self::TB_FILE_NAMES[$kind] ?? "$kind.tsv"); 
         if(!file_exists($file)) {
             $f = Functions::file_open($file, "w");
             $headers = array_keys($rec);
@@ -537,7 +538,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $header_names = array_map('strtolower', $headers);
         $id_names = array('taxonid', 'measurementid', 'occurrenceid', 'scientificname');
 
-        //traits only: a blank measurementValue (strlen == 0, so 0 is not blank) is reported, not dropped: the row is kept in Traits.tsv, e.g. Algae 23072529: Matishov_41.
+        //traits only: a blank measurementValue (strlen == 0, so 0 is not blank) is reported, not dropped: the row is kept in trait.tsv, e.g. Algae 23072529: Matishov_41.
         //  (Dec 14, 2026) Only a job that runs metadata recoding (MetaRecodingAPI) drops such a trait from its archive, e.g. Locomotion 23072941: Hatt_4 (Nov 2026, since fixed in the data).
         $value_index = ($basename == 'traits') ? array_search('measurementValue', $headers, true) : false;
 
@@ -632,7 +633,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         $func->source_occ = $occ_info;
         $filled = (array) $func->process_table($traits, 'occurrence_filled_fields');
         $n = 0; foreach($filled as $fields) $n += count($fields);
-        echo "\nTraits.tsv: " . number_format($n) . " value(s) on " . number_format(count($filled)) . " row(s) came from the occurrences file (in the DwCA, not in Traits.tsv)\n";
+        echo "\ntrait.tsv: " . number_format($n) . " value(s) on " . number_format(count($filled)) . " row(s) came from the occurrences file (in the DwCA, not in trait.tsv)\n";
         return $filled;
     }
     function get_orig_input_file($concept_id, $what) //$what is 'taxon' 'occurrence'

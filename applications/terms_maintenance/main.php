@@ -12,9 +12,10 @@ namespace php_active_record;
        php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 1, "task": "download_only", "what": "Main:Terms file"}'
        No password: it only downloads Zenodo's latest Terms into our local copy, and uploads nothing.
        (Dec 6, 2026) After a check, the local copy is also compared by content (our terms_1.0.tsv's md5 vs the md5 Zenodo gives).
+       (Dec 24, 2026) Zenodo's file is term.tsv.gz from now on (gzipped; older versions: terms_1.0.tsv): compared by what it unzips to.
    - [Compare local terms to Zenodo] (Dec 6, 2026) = php do_terms_mtce.php _ '{"task": "compare_local_to_zenodo"}'
        Next to [Check ...] only in development (the Mac, MY_ENV); everywhere, it is offered after a check when our copy's content differs from Zenodo's.
-       Equal (same record and same md5): says so. Not equal: downloads Zenodo's latest terms_1.0.tsv and overwrites our local file (old one kept as .bak_YYYY-MM-DD).
+       Equal (same record and same md5): says so. Not equal: downloads Zenodo's latest term.tsv.gz (or terms_1.0.tsv), unzipped, and overwrites our local file (old one kept as .bak_YYYY-MM-DD).
        No password: it only downloads from Zenodo, and uploads nothing.
    - [Apply Google Sheet to local copy] (Dec 19, 2026; offered after a check that passes and finds changes from Zenodo's latest)
        = php do_terms_mtce.php _ '{"task": "apply_googlesheet_to_local", "file": "<the checked sheet download>"}'
@@ -181,17 +182,23 @@ function dh_result_html($ret, $log)
     $ours = basename($ret['local_file']);
     $out .= "<table border='1' cellpadding='6' style='border-collapse:collapse; font-size:13px'>"
           . "<tr><th></th><th>File</th><th>Size (bytes)</th><th>md5</th><th>Date</th></tr>";
+    $unz = $ret['zenodo_unzipped_files'] ?? array(); // (Dec 24, 2026) a .gz (e.g. hierarchy.tsv.gz): compared by what it unzips to, shown in its own row
     foreach($ret['zenodo_files'] as $name => $z) {
-        $cmp = ($name === $ours || $name === $ret['zenodo_file']); // the Zenodo file compared with ours
+        $cmp = !isset($unz[$name]) && ($name === $ours || $name === $ret['zenodo_file']); // the Zenodo file compared with ours
         $bad = function($differs) use ($cmp) { return $cmp && $differs ? " class='diff'" : ''; };
         $out .= "<tr><td>Zenodo's latest (<a href='" . h($url) . "' target='_blank'>record " . h($ret['zenodo_record']) . "</a>)</td><td" . $bad($name !== $ours) . ">" . h($name) . "</td>"
               . "<td" . $bad($z['size'] !== $ret['local_size']) . " style='text-align:right'>" . number_format($z['size']) . "</td>"
               . "<td" . $bad($z['md5'] !== $ret['local_md5']) . "><code>" . h($z['md5']) . "</code></td><td>published " . h($ret['zenodo_published']) . "</td></tr>";
+        if(isset($unz[$name])) { $u = $unz[$name]; $d = fn($differs) => $differs ? " class='diff'" : '';
+            $out .= "<tr><td>Zenodo's [" . h($name) . "] unzipped (streamed, not saved)</td><td>" . h(preg_replace('/\.gz$/i', '', $name)) . "</td>"
+                  . "<td" . $d($u['size'] !== $ret['local_size']) . " style='text-align:right'>" . number_format($u['size']) . "</td>"
+                  . "<td" . $d($u['md5'] !== $ret['local_md5']) . "><code>" . h($u['md5']) . "</code></td><td></td></tr>"; }
     }
     $out .= "<tr><td>Ours (local)</td><td>" . h($ours) . "</td><td style='text-align:right'>" . number_format($ret['local_size']) . "</td>"
           . "<td><code>" . h($ret['local_md5']) . "</code></td><td>modified " . h($ret['local_modified']) . "</td></tr></table>";
     $out .= "<p><small>Zenodo's latest version: <a href='" . h($url) . "' target='_blank'>" . h($ret['zenodo_title']) . "</a>. Our file: <code>" . h($ret['local_file']) . "</code>."
-          . " Nothing was downloaded or changed: this button only compares.</small></p>";
+          . ($unz ? " A gzipped file was streamed to compare what it unzips to; nothing was saved or changed: this button only compares.</small></p>"
+                  : " Nothing was downloaded or changed: this button only compares.</small></p>");
     return $out . "<details><summary>Full log</summary><pre>" . h($log) . "</pre></details>";
 }
 function part($log, $from, $to = null)
@@ -410,6 +417,7 @@ function copyCmd(btn) { // copies the command next to the button; the fallback w
         <small>The button <b>[Compare local DH to Zenodo]</b> compares our local hierarchy file, the one the pipelines' taxon matching reads (match_taxa_2DH:
         <code><?php echo h(DHConnLib_TB::DH_FILE) ?></code>), with the file of Zenodo's latest version
         (<a href="https://zenodo.org/records/22776209" target="_blank">TraitBank Reference Hierarchy</a>, concept 22776209), by size and md5.
+        A gzipped file there (e.g. hierarchy.tsv.gz) is streamed and unzipped in memory, never saved, and compared by what it unzips to.
         It downloads nothing and changes nothing.</small><br><br>
         <div style="text-align:center">
         <form method="post" action="main.php#dh" style="margin:0" onsubmit="this.querySelector('input[type=submit]').disabled = true; this.querySelector('span').style.display = 'inline';">

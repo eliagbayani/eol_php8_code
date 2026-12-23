@@ -22,16 +22,17 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "conc
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
 
-(Dec 14, 2026) upload a converted legacy DwCA's Taxon.tsv and Traits.tsv (NOT Sources.tsv) to Zenodo, in the traitbank community:
+(Dec 14, 2026) upload a converted legacy DwCA's taxon.tsv and trait.tsv (NOT source.tsv) to Zenodo, in the traitbank community:
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank"}'                //new record: a draft, for review
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "publish": 1}'  //publishes that draft (cannot be undone)
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "concept_id": "xxx", "folder": "FishBase_TraitBank"}'              //new version of the record [+ "publish": 1]
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank", "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
-    - Files: TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv. If either is 40 MB or more (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB; Dec 21, 2026: was 50 MB; Dec 15, 2026: was 25 MB),
-      both are uploaded as .gz (gzip -n -9), with checksums.sha256 of the unzipped files; otherwise as plain .tsv.
+    - Files: TB_files_from_DwCA/[folder]/input_files/taxon.tsv and trait.tsv (Taxon.tsv and Traits.tsv in a folder converted before Dec 24, 2026).
+      (Dec 24, 2026) Always uploaded gzipped, as taxon.tsv.gz and trait.tsv.gz (gzip -n -9), with checksums.sha256 of the unzipped files: the
+      Data Managers' convention (every file on Zenodo gzipped; names lower case and singular). Was: gzipped only when a file was 40 MB or more.
     - Checks: 1. before uploading, each .gz unzips to the SHA-256 in checksums.sha256; 2. on the draft, each file's MD5 on Zenodo = ours;
       3. after publishing, the published record's MD5s = ours.
-    - New record ("name"): title "[name] (TraitBank from DwCA)", keyword "TraitBank from DwCA", description "Taxon.tsv and Traits.tsv converted from
+    - New record ("name"): title "[name] (TraitBank from DwCA)", keyword "TraitBank from DwCA", description "taxon.tsv and trait.tsv converted from
       the [name] DwCA." + a link to the source DwCA's record. Creators and license are copied from the source DwCA's Zenodo record:
       "source_concept_id", or the [name] row of update_resources/connectors/files/legacy_dwca_zenodo.tsv (in git; columns name, source_concept_id,
       creators ("Last, First; ..."), license (e.g. cc-by-4.0)); creators/license in that row win when given.
@@ -47,21 +48,21 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
       empties [folder]; FishBase's was lost that way), and "name" is also refused when the traitbank community already has "[name] (TraitBank from DwCA)":
       its concept ID is then saved. E.g. FishBase: "concept_id": "25191432".
     - New version ("concept_id"): only of a record with the keyword "TraitBank from DwCA" (never the source DwCA's own record). First, our
-      Taxon.tsv/Traits.tsv are compared with the latest version's checksums.sha256 (only that small file is downloaded): each is reported
+      taxon.tsv/trait.tsv are compared with the latest version's checksums.sha256 (only that small file is downloaded): each is reported
       unchanged / CHANGED / new, and if nothing changed, nothing is gzipped or uploaded.
-    - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz);
+    - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv.gz and Traits.tsv.gz, now taxon.tsv.gz and trait.tsv.gz);
       nothing is uploaded if Zenodo already has these exact files.
 
-(Dec 21, 2026) upload a Data Managers' dataset's processed files (TB_files/[folder]/input_files/Taxon.tsv, Traits.tsv, and Occurrences.tsv when there),
+(Dec 21, 2026) upload a Data Managers' dataset's processed files (TB_files/[folder]/input_files/taxon.tsv, trait.tsv, and occurrence.tsv when there),
 made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET (concept ID = the folder's number, e.g. 23072529):
 php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}'               //a draft, for review
 php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "publish": 1}'  //publishes that draft (not uploaded again; cannot be undone)
 php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
     - The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed at the bottom of
       its description "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> Katja or a Data Manager may publish a
-      newer version (e.g. an improved Taxon.tsv) -> its latest version isn't ours (ZenodoTraitBankAPI::version_is_ours(): the last "auto uploaded by"
+      newer version (e.g. an improved taxon.tsv) -> its latest version isn't ours (ZenodoTraitBankAPI::version_is_ours(): the last "auto uploaded by"
       line must be ours AND name the latest record) -> we process it again -> ... Our version holds only our files: the latest version's other
-      files (e.g. taxon.tsv, traits.tsv) are removed from it, so a download never has both taxon.tsv and Taxon.tsv.
+      files (e.g. taxon.tsv, traits.tsv) are removed from it, so a download never has both the Data Managers' files and ours.
     - Stops, nothing uploaded, unless: the folder's number is a Data Managers' dataset (not Sources/Terms/Hierarchy, not "TraitBank from DwCA");
       "name" is its title on Zenodo; the latest version isn't ours already ("Nothing to do"; if it is our saved draft, published on Zenodo by hand,
       the run finishes it: local copy and stamps).
@@ -71,14 +72,14 @@ php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Alga
         2. our raw copy is that version (TB_files/[concept].record_id)
         3. its files are there, with Zenodo's MD5s
         4. our processed files were made from it (TB_files/[concept].processed_record_id, written by generate_TB_files.php at the end of a successful run)
-        5. Taxon.tsv and Traits.tsv (and Occurrences.tsv) are there, with data rows
+        5. taxon.tsv and trait.tsv (and occurrence.tsv) are there, with data rows
         6. they are from a finished run: not written after that stamp (a run going on, or one that stopped in step 7), not before the raw download
     - Description: kept as copied from the latest version, without our lines from an earlier processed version; then, before the "auto uploaded by" lines:
         ————————————————————————————————————————     (Dec 21, 2026: a separator line, 40 em dashes, as in FishBase's description)
-        Taxon.tsv and Traits.tsv converted from record: 25298042.
+        taxon.tsv and trait.tsv converted from record: 25298042.
         Source record: https://zenodo.org/records/25298042
-      (+ "How to open the files" when gzipped), and the signature at the bottom. The gzip rule (only when a file is 40 MB or more; decided
-      again on Dec 21, 2026: not always; 40 MB since Dec 21, 2026, was 50 MB: Botany Literature's 49.3 MB Traits.tsv failed to upload plain) and checks 1-3: as upload_dwcaTraits_2Zenodo.
+      (+ "How to open the files"), and the signature at the bottom. (Dec 24, 2026) Always gzipped, as taxon.tsv.gz, trait.tsv.gz (and
+      occurrence.tsv.gz), with checksums.sha256 (was: only when a file was 40 MB or more). Checks 1-3: as upload_dwcaTraits_2Zenodo.
     - The draft's ID is saved in TB_files/[concept].zenodo_draft_id (outside [folder], which the job empties). After publishing, our local copy of the
       dataset becomes the new version (downloaded; a .gz is unzipped) and TB_files/[concept].processed_record_id = it: the dataset is "up to date".
     - Which datasets need what: php generate_csv_new_model.php _ '{"task": "check_processed_TraitBank_datasets"}' (also a button in References Maintenance).
@@ -88,22 +89,22 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
 php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz", "apply": 1}'  //fixes it; backup: fishbase.tar.gz.bak_YYYYmmdd
     - (Dec 1, 2026) the citation for the MoF's source values: update_resources/connectors/files/legacy_dwca_source_citations.tsv (in git), columns
       name, source_citation; one row per dataset, name = the convert's [name] (the output folder's [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase.
-      With a row, every value of the MoF's source column ("|"-separated parts) also goes into Sources.tsv, once, as identifier, with that citation.
+      With a row, every value of the MoF's source column ("|"-separated parts) also goes into source.tsv, once, as identifier, with that citation.
       In the citation, "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), "MM/YYYY" the month/year (e.g. 12/2026), any other "YYYY" the year.
-      A source value that is already a reference keeps its reference citation. Taxon.tsv's source isn't included. They count as /source in Table 1.
-      Without a row, only the source values that are reference identifiers are in Sources.tsv; the report says how many others there are.
+      A source value that is already a reference keeps its reference citation. taxon.tsv's source isn't included. They count as /source in Table 1.
+      Without a row, only the source values that are reference identifiers are in source.tsv; the report says how many others there are.
       It isn't a command-line parameter: "source_citation" on the command line is an ERROR.
-    - (Dec 15, 2026) AmphibiaWeb only (no other dataset): each taxon's source in Taxon.tsv is https://amphibiaweb.org/species/{taxonID}
+    - (Dec 15, 2026) AmphibiaWeb only (no other dataset): each taxon's source in taxon.tsv is https://amphibiaweb.org/species/{taxonID}
       (e.g. https://amphibiaweb.org/species/1822), not the DwCA's furtherInformationURL (e.g. http://amphibiaweb.org/cgi/amphib_query?
-      where-genus=Vitreorana&where-species=parvula&account=amphibiaweb); Traits.tsv's source values that are a taxon's furtherInformationURL get that
-      taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. See LegacyDwCAMaintenanceAPI::AMPHIBIAWEB_SOURCE_URL.
+      where-genus=Vitreorana&where-species=parvula&account=amphibiaweb); trait.tsv's source values that are a taxon's furtherInformationURL get that
+      taxon's new URL, and so do source.tsv and new_to_be_added_to_master. See LegacyDwCAMaintenanceAPI::AMPHIBIAWEB_SOURCE_URL.
     - (Dec 18, 2026) TreatmentBank only (no other dataset): each trait's referenceID is its article, from bibliographicCitation: https://doi.org/[DOI]
       (the DOI after "DOI:", else one in a link), or TreatmentB_[md5 of the citation] when it has no DOI; source stays the Plazi treatment page.
-      Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]", and each article, cited
-      [bibliographicCitation]. Then bibliographicCitation is left out of Traits.tsv (its text is in Sources.tsv). See LegacyDwCAMaintenanceAPI::TREATMENTBANK_NAME.
-    - (Dec 19, 2026) Last step, every dataset: a column that is blank in every row is removed from Taxon.tsv and Traits.tsv (e.g. GloBI's sex,
-      lifeStage, locality, ...), and listed in the convert report under "Columns removed: empty in every row". Sources.tsv keeps its 2 columns.
-    - (Dec 1, 2026) new_to_be_added_to_master: the Sources.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
+      source.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]", and each article, cited
+      [bibliographicCitation]. Then bibliographicCitation is left out of trait.tsv (its text is in source.tsv). See LegacyDwCAMaintenanceAPI::TREATMENTBANK_NAME.
+    - (Dec 19, 2026) Last step, every dataset: a column that is blank in every row is removed from taxon.tsv and trait.tsv (e.g. GloBI's sex,
+      lifeStage, locality, ...), and listed in the convert report under "Columns removed: empty in every row". source.tsv keeps its 2 columns.
+    - (Dec 1, 2026) new_to_be_added_to_master: the source.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),
       as identifier + citation, in TB_files_from_DwCA/[name]_TraitBank/debug/[concept_id]_new_to_be_added_to_master_[date].tsv, or without "concept_id", the word before the
       first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv.
       (Dec 10, 2026) the date is in its name (was undated), and each run also writes a compressed copy: FishBase_new_to_be_added_to_master_[date].tsv.gz
@@ -117,12 +118,12 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
     - Converts a legacy DwCA into TraitBank input files, the same kind as the Zenodo TraitBank datasets' input_files
       (e.g. TB_files/22943466_Sexual_Syst_and_Char_TraitBank/input_files/):
       input:  CONTENT_RESOURCE_LOCAL_PATH/[concept_id]_[supplied_name]_TB_1_0.tar.gz            e.g. 13318109_AmphibiaWeb_TB_1_0.tar.gz
-      output: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_TraitBank/input_files/Taxon.tsv, Traits.tsv and Sources.tsv
+      output: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_TraitBank/input_files/taxon.tsv, trait.tsv and source.tsv
       report: CONTENT_RESOURCE_LOCAL_PATH/TB_files_from_DwCA/[concept_id]_[supplied_name]_TraitBank/debug/[concept_id]_[supplied_name]_convert_debug_[date].txt
       (Dec 10, 2026) all 3 reports (convert_debug, convert_associations_not_written, new_to_be_added_to_master) are in the dataset's debug/ (was the TB_files_from_DwCA/ root).
       The output folder is made fresh each run (its debug/ and neo4j_analyzed/ are kept); nothing is left behind if the run terminates.
     - The report starts with the rows in each file of the legacy DwCA (MoF: traits and child rows) and what is done with each file.
-    - Taxon.tsv = the taxon table:
+    - taxon.tsv = the taxon table:
       - EOLid is renamed taxonKey.
       - Required columns: taxonID, scientificName, taxonKey (or EOLid) and taxonMap. taxonID and scientificName may never be blank;
         taxonKey and taxonMap may. Terminates with the reason if a column is missing, a taxonID or scientificName is blank,
@@ -134,8 +135,8 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       - taxonRemarks: match_taxa_2DH's notes are removed (e.g. 'Trait: [ IndexGroup:[Tetrapoda] - IndexHC:[...] ]', 'No canonical match');
         other remarks are kept. If no remark is left in any row, the column is left out (reported).
       - referenceID (Nov 29, 2026): left out. A taxon's references are not Sources (none of the 21 Zenodo TraitBank datasets has a
-        referenceID in its taxon file), so they don't go into Sources.tsv either. Reported: how many rows and distinct IDs it had.
-    - Traits.tsv = the MoF table (measurement_or_fact_specific.tab or measurement_or_fact.tab):
+        referenceID in its taxon file), so they don't go into source.tsv either. Reported: how many rows and distinct IDs it had.
+    - trait.tsv = the MoF table (measurement_or_fact_specific.tab or measurement_or_fact.tab):
       - one row per MoF row without a parentMeasurementID (traits, and context rows, i.e. measurementOfTaxon not true);
         occurrenceID, measurementOfTaxon and parentMeasurementID aren't carried over.
       - taxonID, scientificName and taxonKey added, via occurrenceID -> the occurrence's taxonID -> Taxon. A MoF row whose occurrence or
@@ -153,21 +154,21 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
           (http://www.fishbase.us/collaborators/CollaboratorSummary.php?id=7) or a WoRMS person page
           (https://www.marinespecies.org/imis.php?module=person&persid=26517) -> added to referenceID ("|"-separated, unique);
           its name (the Terms master's name for that URI, else the DwCA agent table's term_name for that term_homepage) is its citation:
-          written to Sources.tsv. (Nov 28, 2026) The master sources.tsv is NOT changed by this task: it is only compared, and the report
+          written to source.tsv. (Nov 28, 2026) The master sources.tsv is NOT changed by this task: it is only compared, and the report
           lists the contributors new to it (to be added later, like any other new source). A kept ID with no name stays in referenceID only,
           so References Maintenance lists it as unmappable. Contributors are never merged: each ID gets its own row.
         - left out, not carried forward: anything else, e.g. a made-up EOL URI (http://eol.org/schema/terms/Amphibiaweb_Zheng_Oong) or a hash.
         Reported: values read, IDs kept and left out (by kind, with examples), already in the master, new to it, with no name.
       - Columns: measurementID, taxonID, scientificName, taxonKey, the other MoF columns, the new columns, then source and referenceID.
-    - Sources.tsv (was References.tsv) = the reference table (reference.tab): identifier, citation, as the master sources
-      (TB_files/22776838_Sources/input_files/sources.tsv), only the references used as referenceID in Traits.tsv (Nov 29, 2026:
-      never a taxon's referenceID), or in a source column of Traits.tsv or Taxon.tsv; then the contributors kept.
+    - source.tsv (Sources.tsv before Dec 24, 2026; References.tsv before that) = the reference table (reference.tab): identifier, citation, as the master sources
+      (TB_files/22776838_Sources/input_files/sources.tsv), only the references used as referenceID in trait.tsv (Nov 29, 2026:
+      never a taxon's referenceID), or in a source column of trait.tsv or taxon.tsv; then the contributors kept.
       Reported: referenceIDs not in the reference table, and how many are already in the master sources.tsv (same or different citation).
-      Sources.tsv summary (Nov 28, 2026), on screen and at the end of the report:
-        Table 1: Sources.tsv rows by type (/source, /referenceID, /contributor): already in the master / new, to be added to the master / total
+      source.tsv summary (Nov 28, 2026), on screen and at the end of the report:
+        Table 1: source.tsv rows by type (/source, /referenceID, /contributor): already in the master / new, to be added to the master / total
         Table 2: the new /referenceID rows: with DOI / without DOI / total
         Table 3: the contributor IDs: with a valid identifier / only a made-up EOL URI or hash identifier / other, left out / total
-    - New columns: columns of Taxon.tsv / Traits.tsv not in $GLOBALS['taxon_columns'] / ['trait_columns'] (top of LegacyDwCAMaintenanceAPI.php,
+    - New columns: columns of taxon.tsv / trait.tsv not in $GLOBALS['taxon_columns'] / ['trait_columns'] (top of LegacyDwCAMaintenanceAPI.php,
       the columns of the 21 Zenodo TraitBank datasets) are kept, and listed on screen and in the report.
     - Columns in a file's header row that aren't in meta.xml are read too (reported). The association table isn't used.
 */

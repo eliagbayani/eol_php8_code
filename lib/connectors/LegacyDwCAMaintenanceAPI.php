@@ -6,19 +6,19 @@ Downloads go to [CONTENT_RESOURCE_LOCAL_PATH]/Legacy_DwCA_files/ (the References
 Re-uses the Zenodo download code of ZenodoTraitBankAPI.
 Tasks:
 - download_file_from_zenodo: see process_legacy_dwca.php
-- convert_dwca_to_new_input_files: a legacy DwCA -> TraitBank input files Taxon.tsv, Traits.tsv and Sources.tsv, the same kind of files as the
+- convert_dwca_to_new_input_files: a legacy DwCA -> TraitBank input files taxon.tsv, trait.tsv and source.tsv, the same kind of files as the
   Zenodo TraitBank datasets' input_files (e.g. TB_files/22943466_Sexual_Syst_and_Char_TraitBank/input_files/). Rules in process_legacy_dwca.php.
 - remove_fishbase_year_zero (Dec 3, 2026): removes FishBase's stray '0' where the year should be from the citations (reference.tab's full_reference)
   of a FishBase DwCA, e.g. fishbase.tar.gz: "Trewavas, E.0 Tilapiine ..." -> "Trewavas, E. Tilapiine ...". See remove_fishbase_year_zero().
 ----------------------------------------------------
 */
-// convert_dwca_to_new_input_files: child MoF records (with a parentMeasurementID) that must NOT become a metadata column in Traits.tsv.
+// convert_dwca_to_new_input_files: child MoF records (with a parentMeasurementID) that must NOT become a metadata column in trait.tsv.
 // By short name (e.g. 'contributor') or full measurementType URI (e.g. 'http://purl.org/dc/terms/contributor').
 // Default: none excluded, every child record becomes a column. Edit this list as needed.
 $GLOBALS['excluded_metadata_as_columns'] = array();
 
 // convert_dwca_to_new_input_files: the columns of the 21 Zenodo TraitBank datasets (their input_files taxon.tsv/taxon.txt and traits.tsv headers,
-// as of Nov 2026), by short name. Columns of Taxon.tsv / Traits.tsv not in these lists are kept, and listed on screen and in the report
+// as of Nov 2026), by short name. Columns of taxon.tsv / trait.tsv not in these lists are kept, and listed on screen and in the report
 // as new columns introduced by the legacy DwCA. taxonID and TaxonID: both spellings are used by the datasets. Add new columns here as needed.
 $GLOBALS['taxon_columns'] = array('taxonID', 'TaxonID', 'canonicalName', 'scientificName', 'parentNameUsageID', 'taxonRank', 'taxonKey', 'taxonMap',
     'taxonRemarks', 'source', 'higherClassification', 'kingdom', 'phylum', 'class', 'order', 'family', 'superfamily', 'genus');
@@ -73,11 +73,13 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     const ZENODO_COMMUNITY = 'traitbank';           // https://zenodo.org/communities/traitbank/
     const ZENODO_TOOL = 'TraitBank DwCA Maintenance'; // (Dec 14, 2026) in the description's last line: -(auto uploaded by TraitBank DwCA Maintenance MM-DD-YYYY)-
     function upload_dwcaTraits_2Zenodo()
-    {   /* (Dec 14, 2026) uploads TB_files_from_DwCA/[folder]/input_files/Taxon.tsv and Traits.tsv (not Sources.tsv) to Zenodo:
+    {   /* (Dec 14, 2026) uploads TB_files_from_DwCA/[folder]/input_files/taxon.tsv and trait.tsv (not source.tsv) to Zenodo:
              "name": a NEW record in the traitbank community, e.g. "FishBase" -> title "FishBase (TraitBank from DwCA)";
              "concept_id": a new version of that record.
-           The gzip rule (ZenodoTraitBankAPI::GZIP_THRESHOLD_MB, 40 MB) and checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
-           upload_new_version_to_zenodo(). Stops at a draft unless "publish": 1. "dry_run": 1 makes and checks the files, uploads nothing. */
+           (Dec 24, 2026) always gzipped, with the new names: taxon.tsv.gz, trait.tsv.gz and checksums.sha256 (a folder converted before has
+           Taxon.tsv/Traits.tsv: found too, find_data_file()). Checks 1-3: see prepare_zenodo_upload_files(), create_new_zenodo_record(),
+           upload_new_version_to_zenodo(). Stops at a draft unless "publish": 1. "dry_run": 1 makes and checks the files, uploads nothing.
+           A new version's description gets the new file names (legacy_description_new_names()). */
         $folder  = trim((string) @$this->param['folder']);
         $name    = trim((string) @$this->param['name']);
         $concept = trim((string) @$this->param['concept_id']);
@@ -87,7 +89,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(($name === '') == ($concept === '')) exit("\nERROR: Give exactly one of \"name\" (a new Zenodo record, e.g. \"name\": \"FishBase\") or \"concept_id\" (a new version of an existing record).\n");
         if($concept !== '' && !preg_match('/^\d+$/', $concept)) exit("\nERROR: Invalid \"concept_id\" [$concept].\n");
         $base = CONTENT_RESOURCE_LOCAL_PATH . "TB_files_from_DwCA/$folder";
-        $files = array('Taxon.tsv' => "$base/input_files/Taxon.tsv", 'Traits.tsv' => "$base/input_files/Traits.tsv"); // Sources.tsv is not uploaded
+        $files = array(); // name on Zenodo (unzipped) => local path; source.tsv is not uploaded
+        foreach(array('taxon', 'trait') as $kind) $files["$kind.tsv"] = "$base/input_files/" . (self::find_data_file("$base/input_files", $kind) ?? "$kind.tsv"); // (Dec 24, 2026) also Taxon.tsv, Traits.tsv
         foreach($files as $f) if(!is_file($f) || filesize($f) == 0) exit("\nERROR: No file, or empty file [$f]. Run convert_dwca_to_new_input_files first.\n");
         // (Dec 21, 2026) both saved beside [folder], not in it: the convert empties [folder] (FishBase's zenodo.concept_id was lost that way).
         // An old copy inside [folder] is moved out.
@@ -115,17 +118,21 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             // guard: only a record made by this task (keyword "TraitBank from DwCA"), never e.g. the source DwCA's own record
             if(!($meta = $this->zenodo_record_metadata($concept))) exit("\nERROR: Cannot read the metadata of [$concept].\n");
             if(!in_array(self::ZENODO_KEYWORD, $meta['keywords'])) exit("\nERROR: [$concept] \"{$meta['title']}\" doesn't have the keyword \"" . self::ZENODO_KEYWORD . "\", so it isn't a record made by this task (is it the source DwCA's record?). Nothing was uploaded.\n");
-            if(($cmp = $this->compare_with_published_checksums($latest, $files)) !== false) {
+            if(($cmp = $this->compare_with_published_checksums($latest, $files, $as)) !== false) {
                 echo "Compared with its checksums.sha256 (SHA-256 of the decompressed files):\n";
-                foreach($cmp as $n => $how) echo "  $n: " . ($how == 'unchanged' ? "unchanged" : ($how == 'changed' ? "CHANGED" : "new (not in the published checksums.sha256)")) . "\n";
-                // the same files, and the gzip rule (GZIP_THRESHOLD_MB) would give the same set of files (still gzipped) -> nothing to do
-                $still_gz = false; foreach($files as $f) if(filesize($f) >= self::GZIP_THRESHOLD_MB * 1024 * 1024) $still_gz = true;
-                $same_set = $still_gz && !array_diff(array_column($latest['files'], 'key'), array_merge(array_map(fn($n) => "$n.gz", array_keys($files)), array('checksums.sha256')));
+                foreach($cmp as $n => $how) echo "  $n: " . ($how == 'unchanged' ? "unchanged" : ($how == 'changed' ? "CHANGED" : "new (not in the published checksums.sha256)"))
+                                                  . (isset($as[$n]) ? " (published as [{$as[$n]}])" : '') . "\n";
+                // the same files, and the latest version has exactly the files this upload would have (Dec 24, 2026: always gzipped, the new
+                // names; a version with Taxon.tsv.gz etc. is not the same set: it gets the new names) -> nothing to do
+                $want = array_merge(array_map(fn($n) => "$n.gz", array_keys($files)), array('checksums.sha256'));
+                $have = array_column($latest['files'], 'key');
+                $same_set = !array_diff($have, $want) && !array_diff($want, $have);
                 if(!array_diff($cmp, array('unchanged')) && $same_set) {
                     echo "\nZenodo's latest version (record {$latest['id']}) already has these exact files. Nothing was uploaded.\n";
                     $this->last_upload_status = 'unchanged';
                     return array('unchanged' => true);
                 }
+                if(!array_diff($cmp, array('unchanged'))) echo "The data is unchanged, but the latest version's files have the old names: a new version with the new names is made.\n";
             }
             else echo "The latest version has no checksums.sha256: compared by MD5 after the files are prepared.\n";
         }
@@ -135,9 +142,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($name !== '') $metadata['description'] = self::finish_zenodo_description($metadata['description'], array_keys($uploads));
         $opts = array('publish' => $publish, 'dry_run' => $dry_run, 'tool' => self::ZENODO_TOOL);
         // (Dec 16, 2026) a new version of a record made before the "generated by EOL" line: the line is added to its description
-        if($concept !== '') $opts['description_filter'] = fn($d) => self::add_generated_by_eol_line($d, preg_replace('/ \(TraitBank from DwCA\)$/', '', $meta['title']));
+        // (Dec 24, 2026) and the description names the new files (legacy_description_new_names())
+        if($concept !== '') $opts['description_filter'] = fn($d) => self::add_generated_by_eol_line(self::legacy_description_new_names($d, array_keys($uploads)), preg_replace('/ \(TraitBank from DwCA\)$/', '', $meta['title']));
         $new_opts = array('community' => self::ZENODO_COMMUNITY, // a new record's draft is put in the traitbank community, and submitted to it to publish
-                          'message' => "<p>" . htmlspecialchars("Taxon.tsv and Traits.tsv converted from the $name DwCA") . " (keyword: " . self::ZENODO_KEYWORD . ").</p>");
+                          'message' => "<p>" . htmlspecialchars("taxon.tsv and trait.tsv converted from the $name DwCA") . " (keyword: " . self::ZENODO_KEYWORD . ").</p>");
 
         if($name !== '' && $draft_id !== '' && !$dry_run) { // an earlier run left the new record as a draft
             if(!($st = $this->zenodo_draft_status($draft_id, $uploads))) {
@@ -182,7 +190,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             }
             elseif($ret && $ret['concept_id'] !== '') { file_put_contents($concept_file, $ret['concept_id'] . "\n"); self::say_next_command($ret['concept_id'], $folder, $concept_file); }
         }
-        else { // a new version: the files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv when it is now Taxon.tsv.gz)
+        else { // a new version: the files of the latest version that aren't in this upload are removed (e.g. taxon.tsv when it is now taxon.tsv.gz)
             $remove = array_values(array_diff(array_column($latest['files'], 'key'), array_keys($uploads)));
             if($remove) echo "Not in this upload, removed from the new version: [" . implode('], [', $remove) . "]\n";
             $names = array_keys($uploads); $first = array_shift($names);
@@ -193,15 +201,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($ret && $this->last_upload_status != 'error') self::remove_work_folder($work); // kept after a failure, for checking
         return $ret;
     }
-    const DM_FILES = array('Taxon.tsv', 'Traits.tsv', 'Occurrences.tsv'); // (Dec 21, 2026) a processed Data Managers' dataset's files, in this order (Occurrences.tsv only when there)
+    const DM_FILES = array('taxon.tsv', 'trait.tsv', 'occurrence.tsv'); // (Dec 21, 2026) a processed Data Managers' dataset's files, in this order (occurrence.tsv only when there)
+                                                                        // (Dec 24, 2026) their names on Zenodo (gzipped), was Taxon.tsv, Traits.tsv, Occurrences.tsv
     function upload_DMTraits_2Zenodo()
-    {   /* (Dec 21, 2026) uploads a Data Managers' dataset's processed files, TB_files/[folder]/input_files/Taxon.tsv, Traits.tsv (and Occurrences.tsv
+    {   /* (Dec 21, 2026) uploads a Data Managers' dataset's processed files, TB_files/[folder]/input_files/taxon.tsv, trait.tsv (and occurrence.tsv
            when there), made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET on Zenodo, e.g.
              {"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}  -> a draft
              ... + "publish": 1 -> publishes the draft of the run before (not uploaded again), or uploads and publishes; + "dry_run": 1 -> changes nothing
            The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed
            "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> someone else publishes a newer version
-           (e.g. Katja's improved Taxon.tsv) -> the latest version isn't ours (version_is_ours()) -> we process that one -> ...
+           (e.g. Katja's improved taxon.tsv) -> the latest version isn't ours (version_is_ours()) -> we process that one -> ...
            Stops, uploading nothing, unless: the folder's number is a Data Managers' dataset (not Sources/Terms/Hierarchy, not "TraitBank from
            DwCA"); "name" is its title; the latest version isn't ours already; and (Dec 21, 2026) the pre-upload check passes, dm_preupload_check():
            "source_record" is the latest version, and our files were processed from it by a finished job run (raw copy, MD5s, stamp, files, times).
@@ -220,7 +229,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $tb   = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files";
         $base = "$tb/$folder";
         $files = array(); // name on Zenodo => local path
-        foreach(self::DM_FILES as $n) if(is_file("$base/input_files/$n")) $files[$n] = "$base/input_files/$n"; // missing or empty files: see dm_preupload_check()
+        foreach(self::DM_FILES as $n) // missing or empty files: see dm_preupload_check(). (Dec 24, 2026) a folder processed before has Taxon.tsv, Traits.tsv, ...
+            if(($real = self::find_data_file("$base/input_files", basename($n, '.tsv'))) !== null) $files[$n] = "$base/input_files/$real";
         $draft_file = "$tb/$concept.zenodo_draft_id"; // outside [folder], which the job empties on every run
 
         // the dataset on Zenodo, read fresh
@@ -256,7 +266,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\nFiles of [$folder]:\n";
         $work = "$base/zenodo_upload";
         if(!($uploads = $this->prepare_zenodo_upload_files($files, $work))) exit("\nERROR: The files could not be prepared. Nothing was uploaded.\n");
-        $remove = array_values(array_diff(array_column($latest['files'], 'key'), array_keys($uploads))); // e.g. taxon.tsv, traits.tsv: only our files in our version
+        $remove = array_values(array_diff(array_column($latest['files'], 'key'), array_keys($uploads))); // e.g. taxon.tsv, traits.tsv, Taxon.tsv.gz: only our files in our version
         $block = self::dm_converted_lines(array_keys($files), $source) . self::zenodo_howto_block(array_keys($uploads));
         $filter = fn($d) => self::put_dm_converted_lines($d, $block);
         $draft_id = is_file($draft_file) ? trim(file_get_contents($draft_file)) : '';
@@ -318,7 +328,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
              2. our raw copy is the latest version (TB_files/[concept].record_id) ...
              3. ... and has its files: each one there, with Zenodo's MD5 (a file unzipped or renamed after the download: only there)
              4. our processed files were made from it (TB_files/[concept].processed_record_id, written at the end of each successful job run)
-             5. the processed files ($files: Taxon.tsv, Traits.tsv, and Occurrences.tsv when there) are there, with data rows
+             5. the processed files ($files: taxon.tsv, trait.tsv, and occurrence.tsv when there) are there, with data rows
              6. they are from a finished run: not written after that stamp (else: a job running now, or one that stopped in step 7),
                 and not before the raw files were downloaded
            Returns '' when all are OK, else the message to stop with (what to do), e.g. "Run the dataset's job ... : it downloads record N first". */
@@ -358,10 +368,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                           $raw === $L ? "Run $job: record $L is downloaded but not processed yet." : "Run $job: it downloads record $L first, then processes it.");
         // 5
         $rows = array(); $missing = array();
-        foreach(array('Taxon.tsv', 'Traits.tsv') as $n) if(!isset($files[$n])) $missing[] = "$n missing";
+        foreach(array('taxon.tsv', 'trait.tsv') as $n) if(!isset($files[$n])) $missing[] = "$n missing";
         foreach($files as $n => $p) { $rows[$n] = self::data_rows($p); if($rows[$n] < 1) $missing[] = "$n has no data rows"; }
         $checks[] = array(!$missing, "processed files in [$folder/input_files/]: " . ($missing ? implode(', ', $missing)
-                          : implode(', ', array_map(fn($n) => "$n " . number_format($rows[$n]) . " rows", array_keys($rows)))), "Run $job: it makes the processed files.");
+                          : implode(', ', array_map(fn($n) => "$n " . number_format($rows[$n]) . " rows" . (basename($files[$n]) !== $n ? " (local [" . basename($files[$n]) . "])" : ''), array_keys($rows)))), "Run $job: it makes the processed files.");
         // 6
         if($files && $stamp !== '') {
             $times = array_map('filemtime', $files); $t_new = max($times); $t_old = min($times); $t_stamp = filemtime($stamp_file);
@@ -399,9 +409,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     static function dm_converted_lines($file_names, $source)
     {   /* (Dec 21, 2026) our lines in a processed version's description, after a separator line (as FishBase's), e.g.
            <p>————————————————————————————————————————</p>
-           <p>Taxon.tsv and Traits.tsv converted from record: 25298042.</p>
+           <p>taxon.tsv and trait.tsv converted from record: 25298042.</p>
            <p>Source record: <a href="https://zenodo.org/records/25298042">https://zenodo.org/records/25298042</a></p>
-           $file_names: our plain file names (with Occurrences.tsv: "Taxon.tsv, Traits.tsv and Occurrences.tsv converted from ..."). Starts with a newline. */
+           $file_names: our plain file names (with occurrence.tsv: "taxon.tsv, trait.tsv and occurrence.tsv converted from ..."). Starts with a newline. */
         $n = array_values($file_names);
         $list = count($n) > 2 ? implode(', ', array_slice($n, 0, -1)) . ' and ' . end($n) : implode(' and ', $n);
         $url = "https://zenodo.org/records/" . (int) $source;
@@ -435,9 +445,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // by a later run, after which the processed files could have been made again)
         $tb = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files"; $name = $this->get_dataset_folder_name($concept, $title);
         $differ = array();
-        foreach(self::DM_FILES as $n) {
-            if(!is_file($mine = "$tb/{$name}_TraitBank/input_files/$n")) continue;
-            $got = self::find_file_ci("$tb/$name/input_files", $n);
+        foreach(self::DM_FILES as $n) { // (Dec 24, 2026) find_data_file(): either name (Taxon.tsv in a folder processed before; taxon.tsv as downloaded now)
+            $kind = basename($n, '.tsv');
+            if(($m = self::find_data_file("$tb/{$name}_TraitBank/input_files", $kind)) === null) continue;
+            $mine = "$tb/{$name}_TraitBank/input_files/$m";
+            $got = self::find_data_file("$tb/$name/input_files", $kind);
             if($got === null || md5_file("$tb/$name/input_files/$got") !== md5_file($mine)) $differ[] = $n;
         }
         if($differ) {
@@ -483,15 +495,27 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return "<p>This dataset is generated by EOL from " . htmlspecialchars($source) . ". Please don't edit it by hand; report any problems to EOL.</p>";
     }
     static function add_generated_by_eol_line($desc, $name)
-    {   /* (Dec 16, 2026) $desc with the generated_by_eol_line(): unchanged if it has the line already; else after the "Taxon.tsv and Traits.tsv
+    {   /* (Dec 16, 2026) $desc with the generated_by_eol_line(): unchanged if it has the line already; else after the "taxon.tsv and trait.tsv
            converted from the ... DwCA." line, or before "How to open the files", or before the "auto uploaded by" lines, or at the end. */
         $line = self::generated_by_eol_line($name);
         if(strpos($desc, $line) !== false) return $desc;
-        if(preg_match('~<p>Taxon\.tsv and Traits\.tsv converted from the .*? DwCA\.</p>~', $desc, $m, PREG_OFFSET_CAPTURE)) $at = $m[0][1] + strlen($m[0][0]);
+        if(preg_match('~<p>taxon\.tsv and traits?\.tsv converted from the .*? DwCA\.</p>~i', $desc, $m, PREG_OFFSET_CAPTURE)) $at = $m[0][1] + strlen($m[0][0]); // (Dec 24, 2026) also the old "Taxon.tsv and Traits.tsv ..." 
         elseif(($i = strpos($desc, '<p><strong>How to open the files</strong></p>')) !== false) $at = $i;
         elseif(($i = strpos($desc, '<p>-(auto uploaded by <code>')) !== false) $at = $i;
         else return rtrim($desc) . "\n" . $line;
         return substr($desc, 0, $at) . "\n" . $line . "\n" . ltrim(substr($desc, $at), "\n");
+    }
+    static function legacy_description_new_names($desc, $file_names)
+    {   /* (Dec 24, 2026) a new version's description (copied from the previous version) with the new file names ($file_names: the names on
+           Zenodo, e.g. taxon.tsv.gz, trait.tsv.gz, checksums.sha256): the line "Taxon.tsv and Traits.tsv converted from the X DwCA." becomes
+           "taxon.tsv and trait.tsv converted from the X DwCA.", and "How to open the files" is made again for these files (zenodo_howto_block()),
+           before the "auto uploaded by" lines (or at the end). Unchanged if it already is so. */
+        $desc = preg_replace('~<p>Taxon\.tsv and Traits\.tsv( converted from the .*? DwCA\.</p>)~', '<p>taxon.tsv and trait.tsv$1', (string) $desc);
+        $desc = rtrim(preg_replace('~\s*<p><strong>How to open the files</strong></p>.*?reported as <code>OK</code>\.</p>~s', '', $desc));
+        $howto = self::zenodo_howto_block($file_names);
+        if($howto === '') return $desc;
+        if(($i = strpos($desc, '<p>-(auto uploaded by')) !== false) return rtrim(substr($desc, 0, $i)) . $howto . "\n" . substr($desc, $i);
+        return $desc . $howto;
     }
     static function finish_zenodo_description($desc, $file_names)
     {   /* (Dec 14, 2026) a new record's description, finished: when the files are gzipped (with checksums.sha256), how to open them and what
@@ -550,7 +574,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $desc = '';
         $src_desc = $src ? trim(preg_replace('~\s*<p>-\(auto uploaded by <code>.*?</code> [\d-]+\)-</p>~', '', $src['description'])) : '';
         if($src_desc !== '') $desc .= "<p><strong>About the source DwCA:</strong></p>\n" . $src_desc . "\n<p>" . str_repeat("\u{2014}", 40) . "</p>\n"; // a line between the source's text and ours (Zenodo removes <hr>)
-        $desc .= "<p>Taxon.tsv and Traits.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
+        $desc .= "<p>taxon.tsv and trait.tsv converted from the " . htmlspecialchars($name) . " DwCA.</p>";
         $desc .= "\n" . self::generated_by_eol_line($name); // (Dec 16, 2026)
         $doi = $src ? ($src['conceptdoi'] ?: $src['doi']) : '';
         if($doi !== '') $desc .= "\n<p>Source DwCA: <a href=\"https://doi.org/$doi\">https://doi.org/$doi</a></p>";
@@ -609,24 +633,24 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return $paths;
     }
     /*================================================================= convert_dwca_to_new_input_files =================================================================*/
-    // Taxon.tsv: these columns first, in this order (when present), then every other taxon column in file order
+    // taxon.tsv: these columns first, in this order (when present), then every other taxon column in file order
     const TAXON_COLUMNS = array('taxonID', 'canonicalName', 'scientificName', 'parentNameUsageID', 'taxonKey', 'taxonMap', 'taxonRank', 'kingdom', 'phylum',
                                 'class', 'order', 'family', 'superfamily', 'genus', 'higherClassification', 'taxonRemarks', 'source');
-    const MOF_NOT_CARRIED = array('occurrenceID', 'measurementOfTaxon', 'parentMeasurementID'); // MoF columns not written to Traits.tsv
-    const TRAITS_FIRST    = array('measurementID', 'taxonID', 'scientificName', 'taxonKey');      // Traits.tsv: first columns
-    const TRAITS_LAST     = array('source', 'referenceID');                                       // Traits.tsv: last columns, as in the Zenodo TraitBank datasets
-    // (Dec 5, 2026) association rows (association.tab -> Traits.tsv, specs A-E in ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): the target taxon,
+    const MOF_NOT_CARRIED = array('occurrenceID', 'measurementOfTaxon', 'parentMeasurementID'); // MoF columns not written to trait.tsv
+    const TRAITS_FIRST    = array('measurementID', 'taxonID', 'scientificName', 'taxonKey');      // trait.tsv: first columns
+    const TRAITS_LAST     = array('source', 'referenceID');                                       // trait.tsv: last columns, as in the Zenodo TraitBank datasets
+    // (Dec 5, 2026) association rows (association.tab -> trait.tsv, specs A-E in ~/Desktop/standup/Dec3_associations_in_Traits_plan.md): the target taxon,
     // right after measurementType. All 3 must be filled, or the row isn't written (it goes to [name]_TraitBank/debug/[name]_convert_associations_not_written_[date].tsv).
     const TARGET_COLUMNS  = array('targetTaxonID', 'targetScientificName', 'targetTaxonKey');
     const ASSOC_NOT_CARRIED = array('associationID', 'occurrenceID', 'associationType', 'targetOccurrenceID'); // become measurementID, taxonID, measurementType, the target columns
     // (Nov 27, 2026) contributors are Sources (Data Managers' plan): a contributor ID that is a real, unique person ID (FullReferenceSearchAPI::is_person_id():
-    // an ORCID, a FishBase collaborator page or a WoRMS person page) goes into referenceID, and into Sources.tsv with the person's name as
+    // an ORCID, a FishBase collaborator page or a WoRMS person page) goes into referenceID, and into source.tsv with the person's name as
     // its citation (Nov 28, 2026: the master sources.tsv is not changed here, only compared). Any other contributor ID is left out (not carried forward), e.g. a made-up EOL URI or a hash. There is no contributor column any more.
     const MADE_UP_EOL_URI = '~^https?://(?:www\.)?eol\.org/schema/terms/~i'; // e.g. http://eol.org/schema/terms/Amphibiaweb_Zheng_Oong
     const HASH_ID         = '~^[0-9a-f]{32}(?:_[A-Za-z0-9_]+)?$~i';           // e.g. 2db8f17d140d381babcb4976cb0a2e8e or ..._21_ENV (md5)
     function convert_dwca_to_new_input_files()
     {   // e.g. concept_id 13318109, supplied_name AmphibiaWeb -- or the same as "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz":
-        //   CONTENT_RESOURCE_LOCAL_PATH/13318109_AmphibiaWeb_TB_1_0.tar.gz -> TB_files_from_DwCA/13318109_AmphibiaWeb_TraitBank/input_files/Taxon.tsv and Traits.tsv
+        //   CONTENT_RESOURCE_LOCAL_PATH/13318109_AmphibiaWeb_TB_1_0.tar.gz -> TB_files_from_DwCA/13318109_AmphibiaWeb_TraitBank/input_files/taxon.tsv and trait.tsv
         // (Nov 28, 2026) "source" alone is enough: any legacy DwCA in CONTENT_RESOURCE_LOCAL_PATH, e.g. "FishBase_TraitBank_1_0.tar.gz"
         //   -> TB_files_from_DwCA/FishBase_TraitBank/. concept_id and supplied_name are only used to name the input, the output folder and the report.
         $both_ways = "Give either \"source\" (the DwCA's file name), e.g. \"source\": \"FishBase_TraitBank_1_0.tar.gz\", or \"concept_id\" + \"supplied_name\", e.g. \"concept_id\": \"13318109\", \"supplied_name\": \"AmphibiaWeb\" (for 13318109_AmphibiaWeb_TB_1_0.tar.gz).";
@@ -659,17 +683,17 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_temp_dir = '';
         $this->conv_debug = array();
         $this->conv_columns = array();
-        $this->conv_ref_used = array(); // referenceIDs used in Traits.tsv (Nov 29, 2026: not Taxon.tsv, which has no referenceID any more)
-        $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of Traits.tsv and Taxon.tsv
-        $this->conv_summary  = array(); // (Nov 28, 2026) Sources.tsv rows: identifier => array(type, in the master?) for the summary tables
-        $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with a citation, each is a Sources.tsv row
+        $this->conv_ref_used = array(); // referenceIDs used in trait.tsv (Nov 29, 2026: not taxon.tsv, which has no referenceID any more)
+        $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of trait.tsv and taxon.tsv
+        $this->conv_summary  = array(); // (Nov 28, 2026) source.tsv rows: identifier => array(type, in the master?) for the summary tables
+        $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with a citation, each is a source.tsv row
         // (Dec 1, 2026) the citation for the MoF's source values: this dataset's row ([name]) in the git-tracked SOURCE_CITATIONS_FILE, its date filled in.
         // Not on the command line any more, so it lives in one place only.
         if(array_key_exists('source_citation', $this->param)) exit("\nERROR: \"source_citation\" isn't a parameter any more: it moved to " . self::SOURCE_CITATIONS_FILE . " (row [$name]). Remove it from the command.\n");
         $this->conv_source_citation = self::conv_lookup_source_citation($name);
         // (Dec 15, 2026) AmphibiaWeb only: its taxa's source is https://amphibiaweb.org/species/{taxonID} (AMPHIBIAWEB_SOURCE_URL); '' for every other dataset
         $this->conv_url_pattern = ($name === self::AMPHIBIAWEB_NAME) ? self::AMPHIBIAWEB_SOURCE_URL : '';
-        $this->conv_url_map = array();  // the DwCA's furtherInformationURL => the URL from the pattern (for Traits.tsv's source)
+        $this->conv_url_map = array();  // the DwCA's furtherInformationURL => the URL from the pattern (for trait.tsv's source)
         $this->conv_url_count = array('taxa' => 0, 'traits' => 0, 'not found' => array());
         // (Dec 18, 2026) TreatmentBank only: referenceID = the article's DOI (or TreatmentB_[md5]), from bibliographicCitation; see TREATMENTBANK_NAME
         $this->conv_tb = ($name === self::TREATMENTBANK_NAME);
@@ -699,7 +723,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $mof_meta   = @$tables['http://rs.tdwg.org/dwc/terms/measurementorfact'][0];
         $occ_meta   = @$tables['http://rs.tdwg.org/dwc/terms/occurrence'][0];
         $ref_meta   = @$tables['http://eol.org/schema/reference/reference'][0];
-        $assoc_meta = @$tables['http://eol.org/schema/association'][0]; // (Dec 5, 2026) association rows -> Traits.tsv
+        $assoc_meta = @$tables['http://eol.org/schema/association'][0]; // (Dec 5, 2026) association rows -> trait.tsv
         if(!$taxon_meta) self::conv_exit("The DwCA has no taxon table.");
         if(!$mof_meta && !$assoc_meta) self::conv_exit("The DwCA has no MoF (measurement or fact) table and no association table.");
         if(!$occ_meta)   self::conv_exit("The DwCA has no occurrence table: it's needed to link each MoF and association row to its taxon (occurrenceID -> taxonID).");
@@ -716,18 +740,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(!is_dir($this->conv_debug_dir)) { @mkdir($this->conv_debug_dir, 0777, true); @chmod($this->conv_debug_dir, 0777); } // writable by both the web and the Jenkins containers
         if(!is_dir($this->conv_debug_dir)) self::conv_exit("Cannot create folder [{$this->conv_debug_dir}].");
 
-        $taxa     = self::conv_write_taxon($taxon_meta, $this->conv_out_dir . "input_files/Taxon.tsv");
+        $taxa     = self::conv_write_taxon($taxon_meta, $this->conv_out_dir . "input_files/taxon.tsv");
         $occ      = self::conv_read_occurrences($occ_meta);
         $this->conv_child_columns = array(); $this->conv_child_total = 0;
         $children = $mof_meta ? self::conv_collect_child_metadata($mof_meta) : array();
         if($this->conv_tb && $mof_meta) self::conv_tb_check_shared_dois($mof_meta); // (Dec 18, 2026) TreatmentBank: a DOI with more than one citation text, checked first
-        self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/Traits.tsv", $taxa, $occ, $children, $assoc_meta);
+        self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/trait.tsv", $taxa, $occ, $children, $assoc_meta);
         $names = self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
-        self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/Sources.tsv", $names);
+        self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/source.tsv", $names);
         self::conv_compare_contributors_with_master($names, $name);
-        // (Dec 19, 2026) the last step, for every legacy DwCA: a column blank in every row is removed from Taxon.tsv and Traits.tsv
-        // (not Sources.tsv: its 2 columns are the master's, and always filled)
-        foreach(array('Taxon.tsv', 'Traits.tsv') as $f) self::conv_drop_empty_columns($this->conv_out_dir . "input_files/$f", $f);
+        // (Dec 19, 2026) the last step, for every legacy DwCA: a column blank in every row is removed from taxon.tsv and trait.tsv
+        // (not source.tsv: its 2 columns are the master's, and always filled)
+        foreach(array('taxon.tsv', 'trait.tsv') as $f) self::conv_drop_empty_columns($this->conv_out_dir . "input_files/$f", $f);
 
         recursive_rmdir($this->conv_temp_dir);
         foreach($this->conv_debug as $topic => $arr) { // counts as "name: count" lines in the report
@@ -741,18 +765,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // or without "concept_id", the word before the first "_" of "source": FishBase_TraitBank_1_0.tar.gz -> FishBase_new_to_be_added_to_master_[date].tsv
         // (Dec 10, 2026) with the date in its name (was undated, so each run overwrote the last), and a compressed copy of it: [same name].tsv.gz (Dec 14, 2026: .gz, was .zip)
         $prefix = $concept_id !== '' ? $concept_id : strtok($source, '_');
-        self::conv_write_new_to_master($this->conv_out_dir . "input_files/Sources.tsv", "{$this->conv_debug_dir}/{$prefix}_new_to_be_added_to_master_" . date('Y-m-d') . ".tsv", $report);
+        self::conv_write_new_to_master($this->conv_out_dir . "input_files/source.tsv", "{$this->conv_debug_dir}/{$prefix}_new_to_be_added_to_master_" . date('Y-m-d') . ".tsv", $report);
         echo "\nReport: [$report]\nDone: [{$this->conv_out_dir}input_files/]\n";
-        return array('Taxon' => $this->conv_out_dir . "input_files/Taxon.tsv", 'Traits' => $this->conv_out_dir . "input_files/Traits.tsv",
-                     'Sources' => $this->conv_out_dir . "input_files/Sources.tsv");
+        return array('Taxon' => $this->conv_out_dir . "input_files/taxon.tsv", 'Traits' => $this->conv_out_dir . "input_files/trait.tsv",
+                     'Sources' => $this->conv_out_dir . "input_files/source.tsv");
     }
     private function conv_input_row_counts($tables)
     {   // rows per file in the legacy DwCA (header and blank lines not counted), and what the conversion does with each file
-        $use = array('http://rs.tdwg.org/dwc/terms/taxon'             => 'Taxon.tsv',
-                     'http://rs.tdwg.org/dwc/terms/measurementorfact' => 'Traits.tsv',
-                     'http://rs.tdwg.org/dwc/terms/occurrence'        => 'links MoF and association rows to their taxa; extra columns go to Traits.tsv',
-                     'http://eol.org/schema/association'              => 'Traits.tsv (association rows, with targetTaxonID / targetScientificName / targetTaxonKey)',
-                     'http://eol.org/schema/reference/reference'      => 'Sources.tsv (only the references Traits.tsv uses)',
+        $use = array('http://rs.tdwg.org/dwc/terms/taxon'             => 'taxon.tsv',
+                     'http://rs.tdwg.org/dwc/terms/measurementorfact' => 'trait.tsv',
+                     'http://rs.tdwg.org/dwc/terms/occurrence'        => 'links MoF and association rows to their taxa; extra columns go to trait.tsv',
+                     'http://eol.org/schema/association'              => 'trait.tsv (association rows, with targetTaxonID / targetScientificName / targetTaxonKey)',
+                     'http://eol.org/schema/reference/reference'      => 'source.tsv (only the references trait.tsv uses)',
                      'http://eol.org/schema/agent/agent'              => 'only the names of contributors kept (term_homepage -> term_name), if the Terms master has none');
         $topic = "Rows in the legacy DwCA (input)";
         echo "\n$topic:\n";
@@ -781,7 +805,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     }
     private function conv_drop_empty_columns($file, $label)
     {   /* (Dec 19, 2026) the convert's last step, for every legacy DwCA: a column with no value (blank, or only spaces) in any row is removed
-           from $file, e.g. GloBI's Traits.tsv: 33 of its 43 columns (institutionCode, sex, lifeStage, locality, ..., measurementValue). Each
+           from $file, e.g. GloBI's trait.tsv: 33 of its 43 columns (institutionCode, sex, lifeStage, locality, ..., measurementValue). Each
            removal is in the convert report ("Columns removed: empty in every row") and on screen. Streamed: one pass finds them (it stops as
            soon as every column has a value), and the file is rewritten only if one is empty. A file with no data row is left as it is.
            Returns the removed column names. */
@@ -865,7 +889,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
     }
     private function conv_write_taxon($meta, $file)
-    {   // taxon table -> Taxon.tsv (EOLid renamed taxonKey). Returns taxonID => array(scientificName, taxonKey)
+    {   // taxon table -> taxon.tsv (EOLid renamed taxonKey). Returns taxonID => array(scientificName, taxonKey)
         $where = "Taxon table [" . basename($meta->file_uri) . "]";
         $cols = array_values(self::conv_table_columns($meta));
         $required = "Required: taxonID, scientificName (never blank), taxonKey (or EOLid) and taxonMap (may be blank).";
@@ -881,7 +905,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             foreach(self::conv_table_rows($meta) as list($line, $rec)) if(self::conv_clean_taxon_remarks($rec['taxonRemarks']) !== '') { $any = true; break; }
             if(!$any) {
                 $cols = array_values(array_diff($cols, array('taxonRemarks')));
-                $l = "Taxon.tsv: taxonRemarks left out, it had only match_taxa_2DH's notes (e.g. 'Trait: [ IndexGroup:[...] ... ]', 'No canonical match')";
+                $l = "taxon.tsv: taxonRemarks left out, it had only match_taxa_2DH's notes (e.g. 'Trait: [ IndexGroup:[...] ... ]', 'No canonical match')";
                 echo "\n$l"; $this->conv_debug["Counts"][$l] = '';
             }
         }
@@ -892,15 +916,15 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if(!in_array('source', $cols)) $cols[] = 'source';
         }
         $url = array('moved' => 0, 'appended' => 0, 'already there' => 0);
-        // (Nov 29, 2026) no referenceID in Taxon.tsv: a taxon's references are not Sources (none of the 21 Zenodo TraitBank datasets has one in
-        // its taxon file). The column is left out, and its references don't go into Sources.tsv (only Traits.tsv's referenceID does).
+        // (Nov 29, 2026) no referenceID in taxon.tsv: a taxon's references are not Sources (none of the 21 Zenodo TraitBank datasets has one in
+        // its taxon file). The column is left out, and its references don't go into source.tsv (only trait.tsv's referenceID does).
         $has_taxon_ref = in_array('referenceID', $cols);
         if($has_taxon_ref) $cols = array_values(array_diff($cols, array('referenceID')));
         $order = array_merge(array_values(array_intersect(self::TAXON_COLUMNS, $cols)), array_values(array_diff($cols, self::TAXON_COLUMNS)));
 
         $f = Functions::file_open($file, "w");
         fwrite($f, implode("\t", $order) . "\n");
-        self::conv_report_new_columns('Taxon.tsv', $order, $GLOBALS['taxon_columns']);
+        self::conv_report_new_columns('taxon.tsv', $order, $GLOBALS['taxon_columns']);
         $taxa = array(); $written = 0; $taxon_ref_rows = 0; $taxon_ref_ids = array();
         foreach(self::conv_table_rows($meta) as list($line, $rec)) {
             if($has_eolid) { $rec['taxonKey'] = $rec['EOLid']; unset($rec['EOLid']); }
@@ -949,25 +973,25 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $written++;
         }
         fclose($f);
-        echo "\nTaxon.tsv: [" . number_format($written) . "] rows" . ($has_eolid ? ", EOLid renamed taxonKey" : '') . ".\n";
-        $this->conv_debug["Counts"]["Taxon.tsv rows: " . number_format($written) . ($has_eolid ? " (EOLid renamed taxonKey)" : '')] = '';
+        echo "\ntaxon.tsv: [" . number_format($written) . "] rows" . ($has_eolid ? ", EOLid renamed taxonKey" : '') . ".\n";
+        $this->conv_debug["Counts"]["taxon.tsv rows: " . number_format($written) . ($has_eolid ? " (EOLid renamed taxonKey)" : '')] = '';
         if($has_taxon_ref) {
-            $l = "Taxon.tsv: referenceID left out (a taxon's references are not Sources): it had " . number_format(count($taxon_ref_ids)) . " distinct reference IDs in " .
-                 number_format($taxon_ref_rows) . " rows; they're not in Sources.tsv unless Traits.tsv uses them too";
+            $l = "taxon.tsv: referenceID left out (a taxon's references are not Sources): it had " . number_format(count($taxon_ref_ids)) . " distinct reference IDs in " .
+                 number_format($taxon_ref_rows) . " rows; they're not in source.tsv unless trait.tsv uses them too";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
         }
         if($this->conv_url_pattern !== '') {
-            $l = "Taxon.tsv: source set from the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['taxa']) .
+            $l = "taxon.tsv: source set from the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['taxa']) .
                  " rows; the DwCA's furtherInformationURL not used";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
         }
         elseif($has_url) {
-            $l = "Taxon.tsv: furtherInformationURL put in source in " . number_format($url['moved']) . " rows (appended with \"|\" to an existing source in " .
+            $l = "taxon.tsv: furtherInformationURL put in source in " . number_format($url['moved']) . " rows (appended with \"|\" to an existing source in " .
                  number_format($url['appended']) . "; already in source, not repeated, in " . number_format($url['already there']) . ")";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
         }
         if(in_array('taxonRemarks', $order)) {
-            $l = "Taxon.tsv taxonRemarks: real remarks kept in " . number_format($remarks['kept']) . " rows; match_taxa_2DH's notes removed in " . number_format($remarks['notes removed']) . " rows";
+            $l = "taxon.tsv taxonRemarks: real remarks kept in " . number_format($remarks['kept']) . " rows; match_taxa_2DH's notes removed in " . number_format($remarks['notes removed']) . " rows";
             echo "$l\n"; $this->conv_debug["Counts"][$l] = '';
         }
         return $taxa;
@@ -1001,7 +1025,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if($m) $this->conv_occ_meta[$rec['occurrenceID']] = $m;
         }
         $this->conv_occ_columns = $extra;
-        $msg = "Occurrence rows: " . number_format($n) . "; " . ($extra ? "columns added to Traits.tsv: " . implode(", ", $extra) : "only occurrenceID and taxonID, used only to link MoF rows to their taxa");
+        $msg = "Occurrence rows: " . number_format($n) . "; " . ($extra ? "columns added to trait.tsv: " . implode(", ", $extra) : "only occurrenceID and taxonID, used only to link MoF rows to their taxa");
         echo "\n$msg\n";
         $this->conv_debug["Counts"][$msg] = '';
         return $occ;
@@ -1044,7 +1068,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return implode('|', array_values(array_unique($all)));
     }
     private function conv_collect_source($value)
-    {   // (Nov 28, 2026) a source value, whole and its "|"/";" parts: those that are reference identifiers are written to Sources.tsv
+    {   // (Nov 28, 2026) a source value, whole and its "|"/";" parts: those that are reference identifiers are written to source.tsv
         $value = trim($value);
         if($value === '') return;
         $this->conv_src_used[$value] = '';
@@ -1058,8 +1082,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return self::conv_merge_values('', str_replace("\x01", ';', $parts));
     }
     private function conv_write_traits($meta, $file, $taxa, $occ, $children, $assoc_meta = null)
-    {   // MoF pass 2: every row without a parentMeasurementID -> a Traits.tsv row.
-        // (Dec 5, 2026) then every association.tab row -> a Traits.tsv row with the target taxon (TARGET_COLUMNS); $meta (MoF) may be null, e.g. GloBI
+    {   // MoF pass 2: every row without a parentMeasurementID -> a trait.tsv row.
+        // (Dec 5, 2026) then every association.tab row -> a trait.tsv row with the target taxon (TARGET_COLUMNS); $meta (MoF) may be null, e.g. GloBI
         $mof_cols = $meta ? array_values(array_diff(self::conv_table_columns($meta), self::MOF_NOT_CARRIED)) : array();
         $assoc_cols = $assoc_meta ? array_values(array_diff(self::conv_table_columns($assoc_meta), self::ASSOC_NOT_CARRIED)) : array();
         $meta_cols = array_values(array_diff(array_merge($this->conv_child_columns, $this->conv_occ_columns), $mof_cols, self::TRAITS_FIRST, self::MOF_NOT_CARRIED));
@@ -1069,7 +1093,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $all = array_values(array_diff($all, array('contributor')));
         if($has_contributor && !in_array('referenceID', $all)) $all[] = 'referenceID';
         if($this->conv_tb && !in_array('referenceID', $all)) $all[] = 'referenceID'; // (Dec 18, 2026) TreatmentBank: the article
-        if($this->conv_tb) $all = array_values(array_diff($all, array('bibliographicCitation'))); // (Dec 18, 2026) TreatmentBank: not written; still read for referenceID and Sources.tsv
+        if($this->conv_tb) $all = array_values(array_diff($all, array('bibliographicCitation'))); // (Dec 18, 2026) TreatmentBank: not written; still read for referenceID and source.tsv
         $middle = array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST, self::TARGET_COLUMNS));
         if($assoc_meta) { // the target columns right after measurementType
             $pos = array_search('measurementType', $middle);
@@ -1080,7 +1104,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
 
         $f = Functions::file_open($file, "w");
         fwrite($f, implode("\t", $head) . "\n");
-        self::conv_report_new_columns('Traits.tsv', $head, $GLOBALS['trait_columns']);
+        self::conv_report_new_columns('trait.tsv', $head, $GLOBALS['trait_columns']);
         $written = 0; $context = 0; $used = array(); $taxa_with_traits = array();
         $skip = array('no occurrence' => 0, 'no taxon' => 0);
         foreach($meta ? self::conv_table_rows($meta) : array() as list($line, $rec)) {
@@ -1115,30 +1139,30 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         // child rows whose top-level parent wasn't written
         foreach($children as $top => $cols) {
             if(isset($used[$top])) continue;
-            foreach($cols as $col => $vals) @$this->conv_debug["Child rows left out: their parent trait isn't in Traits.tsv"]["$col (parent $top)"] += count($vals);
+            foreach($cols as $col => $vals) @$this->conv_debug["Child rows left out: their parent trait isn't in trait.tsv"]["$col (parent $top)"] += count($vals);
         }
         $merged = array();
         foreach($children as $top => $cols) if(isset($used[$top])) foreach($cols as $col => $vals) @$merged[$col] += count($vals);
 
-        $lines = array("Traits.tsv rows: " . number_format($written + ($assoc ? $assoc['written'] : 0)) . " (MoF rows without a parentMeasurementID: " . number_format($written)
+        $lines = array("trait.tsv rows: " . number_format($written + ($assoc ? $assoc['written'] : 0)) . " (MoF rows without a parentMeasurementID: " . number_format($written)
                            . "; association rows: " . number_format($assoc ? $assoc['written'] : 0) . ")",
-                       "Taxa with traits: " . number_format(count($taxa_with_traits)) . " (of " . number_format(count($taxa)) . " in Taxon.tsv; association rows count their source taxon)",
+                       "Taxa with traits: " . number_format(count($taxa_with_traits)) . " (of " . number_format(count($taxa)) . " in taxon.tsv; association rows count their source taxon)",
                        "Child MoF rows: " . number_format($this->conv_child_total) . ($merged ? "; added to their parent trait as columns: " . implode(", ", array_map(fn($c, $n) => "$c " . number_format($n), array_keys($merged), $merged)) : ''),
                        "Context rows (no parentMeasurementID, measurementOfTaxon not true), written as trait rows: " . number_format($context),
                        "Traits left out: occurrenceID not in the occurrence table: " . number_format($skip['no occurrence']) . "; taxonID not in the taxon table: " . number_format($skip['no taxon']),
                        "referenceID: ';' changed to '|' in " . number_format($this->conv_ref_changed) . " rows",
-                       "Traits.tsv columns: " . implode(", ", $head));
+                       "trait.tsv columns: " . implode(", ", $head));
         if($assoc) {
             $lines[] = "Association rows (association.tab): read " . number_format($assoc['read']) . ", written " . number_format($assoc['written']) . ", not written " . number_format($assoc['not written'])
                      . ($assoc['not written'] ? " (every one with its reason: " . basename($assoc['file']) . ")" : '');
             foreach($assoc['reasons'] as $why => $n) $lines[] = "  Association rows not written: $why: " . number_format($n);
-            if($assoc['target taxa']) $lines[] = "Target taxa of the association rows: " . number_format($assoc['target taxa']) . " distinct, each a row in Taxon.tsv";
+            if($assoc['target taxa']) $lines[] = "Target taxa of the association rows: " . number_format($assoc['target taxa']) . " distinct, each a row in taxon.tsv";
         }
         if($this->conv_url_pattern !== '') { // (Dec 15, 2026)
             $nf = $this->conv_url_count['not found'];
-            $lines[] = "Traits.tsv: source URLs replaced by the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['traits']) .
-                       " rows; source URLs not from Taxon.tsv (kept as they are): " . number_format(count($nf));
-            foreach($nf as $u => $n) $this->conv_debug["Traits.tsv: source URL not from Taxon.tsv, kept as it is (not replaced by the pattern)"]["$u  (rows: $n)"] = '';
+            $lines[] = "trait.tsv: source URLs replaced by the pattern [{$this->conv_url_pattern}] in " . number_format($this->conv_url_count['traits']) .
+                       " rows; source URLs not from taxon.tsv (kept as they are): " . number_format(count($nf));
+            foreach($nf as $u => $n) $this->conv_debug["trait.tsv: source URL not from taxon.tsv, kept as it is (not replaced by the pattern)"]["$u  (rows: $n)"] = '';
         }
         if($this->conv_tb) { // (Dec 18, 2026)
             $c = $this->conv_tb_count; $nf = fn($x) => number_format($x);
@@ -1153,14 +1177,14 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $lines[] = "TreatmentBank: DOIs found with more than one citation text: " . $nf($k['DOIs']) . ", old-style DOIs cut short: " . $nf($k['cut']) . ", DOIs the master sources.tsv has with another citation text: " . $nf($k['master'])
                      . " (" . $nf($k['citations']) . " citations), checked with CrossRef/DataCite: this DOI's article " . $nf($k['this DOI']) . "; another article, with its own DOI " . $nf($k['own DOI'])
                      . "; another article, no DOI of its own found (TreatmentB_) " . $nf($k['no DOI']) . "; neither CrossRef nor DataCite has the DOI, kept (the master has it) " . $nf($k['unregistered']) . "; not checked (re-run) " . $nf($k['not checked']);
-            foreach($this->conv_tb_other as $id => $others) $this->conv_debug["TreatmentBank: the same article ID with more than one citation text (Sources.tsv keeps the first)"]["$id -- kept: [{$this->conv_tb_refs[$id]}] also: [" . implode('] [', array_keys($others)) . "]"] = '';
+            foreach($this->conv_tb_other as $id => $others) $this->conv_debug["TreatmentBank: the same article ID with more than one citation text (source.tsv keeps the first)"]["$id -- kept: [{$this->conv_tb_refs[$id]}] also: [" . implode('] [', array_keys($others)) . "]"] = '';
         }
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         if($has_contributor) self::conv_report_contributors();
         echo "\n";
     }
     private function conv_finish_row($f, $rec, $head)
-    {   // (Dec 5, 2026, from conv_write_traits) the last steps of a Traits.tsv row, MoF or association: referenceIDs, sources, contributors; then written
+    {   // (Dec 5, 2026, from conv_write_traits) the last steps of a trait.tsv row, MoF or association: referenceIDs, sources, contributors; then written
         if($this->conv_tb) self::conv_tb_finish_row($rec); // (Dec 18, 2026) TreatmentBank: referenceID from bibliographicCitation
         if(isset($rec['referenceID']) && $rec['referenceID'] !== '') {
             $new = self::conv_reference_ids($rec['referenceID']);
@@ -1178,7 +1202,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $rec['source'] = implode('|', array_values(array_unique($parts)));
             if($hit) $this->conv_url_count['traits']++;
         }
-        self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into Sources.tsv
+        self::conv_collect_source((string) @$rec['source']); // (Nov 28, 2026) a source that is a reference identifier goes into source.tsv
         foreach(explode('|', (string) @$rec['source']) as $s) if(($s = trim($s)) !== '') $this->conv_mof_src[$s] = ''; // (Dec 1, 2026) "|" only: a ";" may be part of a URL
         if($this->conv_has_contributor && (string) @$rec['contributor'] !== '') { // after the referenceIDs: a contributor ID kept is added to them
             $kept = self::conv_sort_contributors($rec['contributor']);
@@ -1189,7 +1213,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         fwrite($f, implode("\t", $out) . "\n");
     }
     private function conv_write_association_rows($f, $meta, $taxa, $occ, $head, &$taxa_with_traits)
-    {   // (Dec 5, 2026) association.tab -> Traits.tsv rows (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md):
+    {   // (Dec 5, 2026) association.tab -> trait.tsv rows (specs A-E, ~/Desktop/standup/Dec3_associations_in_Traits_plan.md):
         //   measurementID = associationID; measurementType = associationType; taxonID, scientificName, taxonKey = the source taxon;
         //   targetTaxonID, targetScientificName, targetTaxonKey = the target taxon (targetOccurrenceID -> occurrence -> taxon); measurementValue blank.
         // A row whose source or target can't give all 3 is not written: it goes to [name]_TraitBank/debug/[name]_convert_associations_not_written_[date].tsv, with its reason.
@@ -1223,7 +1247,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $row['measurementValue'] = '';
             list($row['taxonID'], $row['scientificName'], $row['taxonKey']) = $s;
             list($row['targetTaxonID'], $row['targetScientificName'], $row['targetTaxonKey']) = $t;
-            // the source occurrence's own columns (e.g. WoRMS lifeStage), as for a MoF row; the target's details are on its own Taxon.tsv row (spec C)
+            // the source occurrence's own columns (e.g. WoRMS lifeStage), as for a MoF row; the target's details are on its own taxon.tsv row (spec C)
             foreach(@$this->conv_occ_meta[$rec['occurrenceID']] ?: array() as $col => $val) if(in_array($col, $head)) $row[$col] = self::conv_merge_values((string) @$row[$col], array($val));
             self::conv_finish_row($f, $row, $head);
             $taxa_with_traits[$s[0]] = ''; $targets[$t[0]] = '';
@@ -1238,7 +1262,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return $ret;
     }
     private function conv_assoc_not_written_file()
-    {   // (Dec 10, 2026) this run's report of the associations not written to Traits.tsv
+    {   // (Dec 10, 2026) this run's report of the associations not written to trait.tsv
         return "{$this->conv_debug_dir}/{$this->conv_name}_convert_associations_not_written_" . date('Y-m-d') . ".tsv"; // (Dec 10, 2026) in debug/
     }
     private function conv_association_taxon($oID, $occ, $taxa, $role, &$why)
@@ -1315,19 +1339,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return $names;
     }
     private function conv_compare_contributors_with_master($names, $name)
-    {   // (Nov 27, 2026) the kept contributors with a name are written to Sources.tsv (identifier = their ID, citation = their name).
+    {   // (Nov 27, 2026) the kept contributors with a name are written to source.tsv (identifier = their ID, citation = their name).
         // (Nov 28, 2026) the master sources.tsv is NOT changed here any more: it is only compared (read-only), and the report says which
         // contributors are new to it. They are added to the master later, like any other new source (e.g. References Maintenance's "Citations to add").
         // A kept ID with no name stays in referenceID only; References Maintenance's unmappable list will list it.
         $topic = "Contributors vs the master sources.tsv (master not changed)";
         if(!$this->conv_contrib['kept']) return;
         $no_name = array_diff_key($this->conv_contrib['kept'], $names);
-        // (Dec 2, 2026) each one is also printed: in Traits.tsv's referenceID, but no Sources.tsv row says who it is
+        // (Dec 2, 2026) each one is also printed: in trait.tsv's referenceID, but no source.tsv row says who it is
         if($no_name) {
-            echo "\nContributor IDs not found in the agent table (nor the Terms list), so not in Sources.tsv (still in Traits.tsv referenceID): " . number_format(count($no_name));
+            echo "\nContributor IDs not found in the agent table (nor the Terms list), so not in source.tsv (still in trait.tsv referenceID): " . number_format(count($no_name));
             foreach($no_name as $id => $vals) echo "\n  $id (" . number_format($vals) . " values)";
         }
-        foreach($no_name as $id => $vals) $this->conv_debug["Contributor IDs not found in the agent table (nor the Terms list): not in Sources.tsv; still in Traits.tsv referenceID"]["$id (" . number_format($vals) . " values)"] = '';
+        foreach($no_name as $id => $vals) $this->conv_debug["Contributor IDs not found in the agent table (nor the Terms list): not in source.tsv; still in trait.tsv referenceID"]["$id (" . number_format($vals) . " values)"] = '';
         $master = array(); // identifier => citation, only for our contributors
         $shared_file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
         if($shared_file && ($h = fopen($shared_file, 'r'))) {
@@ -1340,18 +1364,18 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         $new = array_diff_key($names, $master);
         $differs = array_filter($master, fn($cit, $id) => $cit !== $names[$id], ARRAY_FILTER_USE_BOTH);
-        $lines = array("Contributors in Sources.tsv (with a name): " . number_format(count($names)),
+        $lines = array("Contributors in source.tsv (with a name): " . number_format(count($names)),
                        $shared_file ? "Already in the master sources.tsv: " . number_format(count($master)) . " (with a different citation: " . number_format(count($differs)) . "); new to the master: " . number_format(count($new)) . " (not added: the master is not changed by this task)"
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared",
-                       "Not found in the agent table (nor the Terms list), so not in Sources.tsv (still in referenceID; References Maintenance will list it as unmappable): " . number_format(count($no_name)));
+                       "Not found in the agent table (nor the Terms list), so not in source.tsv (still in referenceID; References Maintenance will list it as unmappable): " . number_format(count($no_name)));
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug[$topic][$l] = ''; }
-        foreach($new as $id => $cit) $this->conv_debug["Contributors new to the master sources.tsv (in Sources.tsv; not added to the master)"]["$id\t$cit"] = '';
+        foreach($new as $id => $cit) $this->conv_debug["Contributors new to the master sources.tsv (in source.tsv; not added to the master)"]["$id\t$cit"] = '';
         foreach($differs as $id => $cit) $this->conv_debug["Contributors already in the master with a different citation"]["$id -- master: [$cit] ours: [{$names[$id]}]"] = '';
         echo "\n";
     }
     private function conv_sources_summary($report_file)
-    {   // (Nov 28, 2026) 3 tables about Sources.tsv, printed and appended to the report (the report printer sorts lines, so they're written here):
-        //   1. Sources.tsv rows by type (source, referenceID, contributor): already in the master / new, to be added to the master / total
+    {   // (Nov 28, 2026) 3 tables about source.tsv, printed and appended to the report (the report printer sorts lines, so they're written here):
+        //   1. source.tsv rows by type (source, referenceID, contributor): already in the master / new, to be added to the master / total
         //   2. the new referenceID rows: with a DOI as identifier / without / total
         //   3. the contributor IDs: valid (ORCID, FishBase or WoRMS person page) / only a made-up EOL URI or a hash / other left out / total
         $m = !empty($this->conv_master_found); $n = fn($x) => number_format($x);
@@ -1370,7 +1394,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $out = array();
         $total = 0; foreach($t1 as $v) $total += $v['in'] + $v['new'];
         $w = array(14, 18, 30, 10);
-        $out[] = "Table 1. Sources.tsv: " . $n($total) . " rows" . ($m ? '' : " (the master sources.tsv was not found: all counted as new)");
+        $out[] = "Table 1. source.tsv: " . $n($total) . " rows" . ($m ? '' : " (the master sources.tsv was not found: all counted as new)");
         $out[] = $row(array('type', 'already in master', 'new, to be added to master', 'total'), $w);
         foreach($t1 as $k => $v) $out[] = $row(array("/$k", $m ? $n($v['in']) : 'n/a', $n($v['new']), $n($v['in'] + $v['new'])), $w);
         $out[] = $row(array('total', $m ? $n(array_sum(array_column($t1, 'in'))) : 'n/a', $n(array_sum(array_column($t1, 'new'))), $n($total)), $w);
@@ -1384,19 +1408,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $out[] = "Table 3. Contributors: " . $n($valid + $madeup + $other) . " distinct IDs";
         $out[] = $row(array('with valid identifier', 'only made-up EOL URI or hash identifier', 'other, left out', 'total'), $w);
         $out[] = $row(array($n($valid), $n($madeup), $n($other), $n($valid + $madeup + $other)), $w);
-        $out[] = "(valid = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, added to Sources.tsv; "
-               . $n($valid - $with_name) . " not found in the agent table (nor the Terms list), so not in Sources.tsv)"; // (Dec 2, 2026) clearer; those IDs are listed above and in the report
-        echo "\n\nSources.tsv summary\n" . implode("\n", $out) . "\n";
+        $out[] = "(valid = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, added to source.tsv; "
+               . $n($valid - $with_name) . " not found in the agent table (nor the Terms list), so not in source.tsv)"; // (Dec 2, 2026) clearer; those IDs are listed above and in the report
+        echo "\n\nsource.tsv summary\n" . implode("\n", $out) . "\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) {
-            fwrite($h, "=============================================================[" . date('Y-m-d') . "]\nSources.tsv summary\n" . implode("\n", $out) . "\n");
+            fwrite($h, "=============================================================[" . date('Y-m-d') . "]\nsource.tsv summary\n" . implode("\n", $out) . "\n");
             fclose($h);
         }
     }
     private function conv_write_references($meta, $file, $names = array())
-    {   // reference table -> Sources.tsv (identifier, citation, as the master TB_files/22776838_Sources/input_files/sources.tsv):
-        // only the references Traits.tsv uses, in the order of the reference table; compared with the master sources.tsv.
+    {   // reference table -> source.tsv (identifier, citation, as the master TB_files/22776838_Sources/input_files/sources.tsv):
+        // only the references trait.tsv uses, in the order of the reference table; compared with the master sources.tsv.
         // (Nov 27, 2026) then the contributors kept, with their name as citation ($names: id => name). Was References.tsv (identifier, full_reference).
-        $topic = "Sources.tsv";
+        $topic = "source.tsv";
         $f = Functions::file_open($file, "w");
         fwrite($f, "identifier\tcitation\n");
         $written = array(); $blank = 0;
@@ -1405,9 +1429,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             foreach(array('identifier', 'full_reference') as $c) if(!in_array($c, $cols)) { fclose($f); self::conv_exit("Reference table [" . basename($meta->file_uri) . "] has no [$c] column."); }
             foreach(self::conv_table_rows($meta) as list($line, $rec)) {
                 $id = $rec['identifier'];
-                if((!isset($this->conv_ref_used[$id]) && !isset($this->conv_src_used[$id])) || isset($written[$id])) continue; // not used as referenceID (Traits.tsv) or source, or a duplicate identifier (first kept)
+                if((!isset($this->conv_ref_used[$id]) && !isset($this->conv_src_used[$id])) || isset($written[$id])) continue; // not used as referenceID (trait.tsv) or source, or a duplicate identifier (first kept)
                 $full = trim(preg_replace('/\s+/', ' ', $rec['full_reference'])); // no tabs or line breaks inside a field
-                if($full === '') { $blank++; $this->conv_debug["Sources.tsv: blank citation (written anyway)"][$id] = ''; }
+                if($full === '') { $blank++; $this->conv_debug["source.tsv: blank citation (written anyway)"][$id] = ''; }
                 fwrite($f, "$id\t$full\n");
                 $written[$id] = $full;
             }
@@ -1430,17 +1454,17 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         foreach($names as $id => $nm) { if(isset($written[$id])) continue; fwrite($f, "$id\t$nm\n"); $people++; $this->conv_summary[$id] = array('contributor', false); } // contributors kept (Nov 27, 2026)
         fclose($f);
-        if($this->conv_tb) $src_lines = array("TreatmentBank Sources.tsv rows: Plazi treatment pages (/source), cited \"Treatment for [scientificName] extracted from [bibliographicCitation]\": " . number_format(count($this->conv_tb_srcs))
+        if($this->conv_tb) $src_lines = array("TreatmentBank source.tsv rows: Plazi treatment pages (/source), cited \"Treatment for [scientificName] extracted from [bibliographicCitation]\": " . number_format(count($this->conv_tb_srcs))
                                             . "; articles (/referenceID), cited [bibliographicCitation]: " . number_format(count($this->conv_tb_refs))); // (Dec 18, 2026)
         else {
             $src_lines = array("MoF source values: " . number_format(count($this->conv_mof_src)) . " distinct; already a reference (its citation kept): " . number_format($src_as_ref)
-                             . "; in Sources.tsv with the supplied citation: " . number_format($src_rows));
+                             . "; in source.tsv with the supplied citation: " . number_format($src_rows));
             if($this->conv_source_citation !== '') $src_lines[] = "Citation used for them (" . self::SOURCE_CITATIONS_FILE . ", row [{$this->conv_name}]): " . $this->conv_source_citation;
-            elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in Sources.tsv: " . self::SOURCE_CITATIONS_FILE . " has no row [{$this->conv_name}] (add one, with the dataset's citation, to add them)";
+            elseif(count($this->conv_mof_src) > $src_as_ref) $src_lines[] = "The other " . number_format(count($this->conv_mof_src) - $src_as_ref) . " are not in source.tsv: " . self::SOURCE_CITATIONS_FILE . " has no row [{$this->conv_name}] (add one, with the dataset's citation, to add them)";
         }
         foreach($src_lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         $missing = array_diff_key($this->conv_ref_used, $written);
-        foreach(array_keys($missing) as $id) $this->conv_debug["Sources.tsv: referenceID used in Traits.tsv but not in the reference table"][$id] = '';
+        foreach(array_keys($missing) as $id) $this->conv_debug["source.tsv: referenceID used in trait.tsv but not in the reference table"][$id] = '';
 
         // compared with the master sources (TB_files/22776838_Sources/input_files/sources.tsv)
         $shared_file = @glob(rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/22776838_*/input_files/sources.tsv")[0];
@@ -1454,22 +1478,22 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 if(!isset($written[$id]) || isset($in_master[$id])) continue;
                 $in_shared++; $in_master[$id] = '';
                 $theirs = trim(preg_replace('/\s+/', ' ', (string) @$tmp[1]));
-                if($theirs !== $written[$id]) { $differs++; $this->conv_debug["Sources.tsv: already in the master sources.tsv, with a different citation"]["$id -- ours: [{$written[$id]}] shared: [$theirs]"] = ''; }
+                if($theirs !== $written[$id]) { $differs++; $this->conv_debug["source.tsv: already in the master sources.tsv, with a different citation"]["$id -- ours: [{$written[$id]}] shared: [$theirs]"] = ''; }
             }
             fclose($h);
         }
-        $lines = array($this->conv_tb ? "Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": Plazi treatment pages " . number_format(count($this->conv_tb_srcs)) // (Dec 18, 2026) TreatmentBank
+        $lines = array($this->conv_tb ? "source.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": Plazi treatment pages " . number_format(count($this->conv_tb_srcs)) // (Dec 18, 2026) TreatmentBank
                                       . "; articles " . number_format(count($this->conv_tb_refs)) . "; contributors kept, with their name: " . number_format($people)
-                                    : "Sources.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": MoF source values with the supplied citation " . number_format($src_rows) . "; references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in Traits.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
+                                    : "source.tsv rows: " . number_format(count($written) + $src_rows + $people) . ": MoF source values with the supplied citation " . number_format($src_rows) . "; references " . number_format(count($written)) . " (of " . number_format(count($this->conv_ref_used)) . " distinct referenceIDs in trait.tsv from the reference table); not in the reference table: " . number_format(count($missing)) . "; blank citation: " . number_format($blank)
                            . "; contributors kept, with their name: " . number_format($people),
                        $shared_file ? "References already in the master sources.tsv: " . number_format($in_shared) . " (same citation: " . number_format($in_shared - $differs) . ", different: " . number_format($differs) . "); new: " . number_format(count($written) - $in_shared)
                                     : "The master sources.tsv (TB_files/22776838_*/input_files/) not found: not compared");
         foreach($lines as $l) { echo "\n$l"; $this->conv_debug["Counts"][$l] = ''; }
         echo "\n";
-        if(!$meta && $this->conv_ref_used && !$this->conv_tb) echo "\nWARNING: the DwCA has no reference table: Sources.tsv has no references.\n"; // (Dec 18, 2026) not TreatmentBank: its references come from bibliographicCitation
+        if(!$meta && $this->conv_ref_used && !$this->conv_tb) echo "\nWARNING: the DwCA has no reference table: source.tsv has no references.\n"; // (Dec 18, 2026) not TreatmentBank: its references come from bibliographicCitation
     }
     private function conv_write_new_to_master($sources_file, $out_file, $report_file)
-    {   // (Dec 1, 2026) the Sources.tsv rows not in the master sources.tsv (the same test as Table 1's "new, to be added to master"), in Sources.tsv's
+    {   // (Dec 1, 2026) the source.tsv rows not in the master sources.tsv (the same test as Table 1's "new, to be added to master"), in source.tsv's
         // order, as identifier + citation (ready for References Maintenance's "Citations to add").
         // (Dec 14, 2026) written only when a row is new (reports only when something is found): with none, no file or .gz, and this report's
         // older dated files (.tsv, .tsv.gz, and the .tsv.zip of earlier runs) are deleted, so an old list isn't taken for the current one.
@@ -1506,10 +1530,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\n$l\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) { fwrite($h, "\n$l\n"); fclose($h); }
     }
-    /* (Dec 15, 2026) AmphibiaWeb only, no other dataset: each taxon's source in Taxon.tsv is https://amphibiaweb.org/species/{taxonID}
+    /* (Dec 15, 2026) AmphibiaWeb only, no other dataset: each taxon's source in taxon.tsv is https://amphibiaweb.org/species/{taxonID}
        (e.g. https://amphibiaweb.org/species/1822), not the DwCA's long furtherInformationURL (e.g. http://amphibiaweb.org/cgi/amphib_query?
-       where-genus=Vitreorana&where-species=parvula&account=amphibiaweb). Traits.tsv's source values that are a taxon's furtherInformationURL get
-       that taxon's new URL, and so do Sources.tsv and new_to_be_added_to_master. */
+       where-genus=Vitreorana&where-species=parvula&account=amphibiaweb). trait.tsv's source values that are a taxon's furtherInformationURL get
+       that taxon's new URL, and so do source.tsv and new_to_be_added_to_master. */
     const AMPHIBIAWEB_NAME       = '13318109_AmphibiaWeb'; // the convert's [name] (output folder 13318109_AmphibiaWeb_TraitBank)
     const AMPHIBIAWEB_SOURCE_URL = 'https://amphibiaweb.org/species/{taxonID}';
     /* (Dec 18, 2026) TreatmentBank only, no other dataset: each trait's source stays its Plazi treatment page; its referenceID is the article
@@ -1520,9 +1544,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
            -> https://doi.org/[DOI], in the master sources.tsv's case when the master has it in another case (so it matches)
            An old-style (SICI) DOI keeps its ";2", e.g. 10.3161/1733-5329(2007)9[13:ANSOHC]2.0.CO;2.
          - no DOI: TreatmentB_[md5 of the citation] (the article probably has no DOI)
-       Sources.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
+       source.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
        [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation is used for
-       these, then left out of Traits.tsv (Dec 18, 2026): its text is in Sources.tsv (other datasets keep it: it's their only citation text).
+       these, then left out of trait.tsv (Dec 18, 2026): its text is in source.tsv (other datasets keep it: it's their only citation text).
        A DOI found with more than one citation text is checked with CrossRef/DataCite first (cached), and so are an old-style DOI cut short and
        (Dec 18, 2026) a DOI the master sources.tsv has with another citation text: see conv_tb_check_shared_dois(). */
     const TREATMENTBANK_NAME = 'TreatmentBank'; // the convert's [name] (from TreatmentBank_TraitBank_1_0.tar.gz; output folder TreatmentBank_TraitBank)
@@ -1574,7 +1598,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         return $id;
     }
     private function conv_tb_check_shared_dois($meta)
-    {   /* (Dec 18, 2026) Before Traits.tsv is written: a DOI found with more than one citation text (e.g. 10.1206/3756.2, on both "Got Males?: ...
+    {   /* (Dec 18, 2026) Before trait.tsv is written: a DOI found with more than one citation text (e.g. 10.1206/3756.2, on both "Got Males?: ...
            Triaeris" and "The Goblin Spider Genus Ischnothyreus ...") is checked, citation by citation, with Full Reference Search: the tool's own
            FullReferenceSearchAPI::find_DOI(), its strict checks and its cache (CrossRef's and DataCite's answers are kept for good, so a re-run
            asks them nothing new). Each citation (without its DOI and URL):
@@ -1715,7 +1739,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv'; // (Dec 1, 2026) in git; columns: name, source_citation
     private function conv_lookup_source_citation($name)
     {   // (Dec 1, 2026) this dataset's citation for its MoF source values: the row whose "name" is the convert's [name] (the output folder's
-        // [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase. No row: '' (the source values aren't in Sources.tsv; the report says so).
+        // [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase. No row: '' (the source values aren't in source.tsv; the report says so).
         // A malformed file stops the run here, before the output folder is touched.
         $this->conv_name = $name;
         $file = dirname(__FILE__) . "/../../" . self::SOURCE_CITATIONS_FILE;

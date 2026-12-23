@@ -657,7 +657,7 @@ function copyCmd(btn) {
 
     <tr><td><b>Publish our master to Zenodo</b> (can't be undone)<br>
         <?php if($st['identical']) echo "<p>The Zenodo file is already identical to our master. There's nothing to publish.</p><input type='submit' value='Publish our master to Zenodo' disabled title='The Zenodo file is already identical to our master'>";
-              else echo change_form('publish', 'Publish our master to Zenodo', "Publish our master sources.tsv on Zenodo as a new version, gzipped as sources.tsv.gz (the plain sources.tsv and the older sources.tsv.zip are removed from the new version)?\n\nThis CANNOT be undone."); ?>
+              else echo change_form('publish', 'Publish our master to Zenodo', "Publish our master sources.tsv on Zenodo as a new version, gzipped as source.tsv.gz (the older sources.tsv.gz, sources.tsv.zip and sources.tsv are removed from the new version)?\n\nThis CANNOT be undone."); ?>
     </td></tr>
 
     <tr><td><details class="section"><summary><b>Data Manager files</b></summary>

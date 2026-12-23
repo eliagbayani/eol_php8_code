@@ -5,7 +5,8 @@ namespace php_active_record;
        https://docs.google.com/spreadsheets/d/1D5L2ySCI23sWR_LBGc7ClOl7J5_oUtnBY7bW-9wObC4
    Task update_terms_from_googlesheet: download the sheet -> build terms.tsv -> quality control (QC)
        -> QC fails:   Terms_file_errors_YYYY-MM-DD-HH-MM.tsv (to be emailed to the data manager), nothing is uploaded
-       -> QC passes:  terms.tsv is uploaded to Zenodo as terms_1.0.tsv (a draft, unless "publish": 1)
+       -> QC passes:  terms.tsv is uploaded to Zenodo as term.tsv.gz (a draft, unless "publish": 1). (Dec 24, 2026: gzipped, the Data Managers'
+                      convention; was the plain terms_1.0.tsv, which a new version no longer has. Our local copy keeps the name terms_1.0.tsv.)
    Task apply_googlesheet_to_local (Dec 19, 2026): the same download + build + QC, never uploads; QC passes -> terms.tsv becomes our local copy
        in TB_files (used by the pipelines), for Google Sheet edits the Data Managers haven't published on Zenodo yet. See apply_googlesheet_to_local().
 ----------------------------------------------------
@@ -15,7 +16,9 @@ use \AllowDynamicProperties; //for PHP 8.2
 class TermsMaintenanceAPI extends GenerateTB_Files_Functions
 {
     const GOOGLE_SHEET_ID  = '1D5L2ySCI23sWR_LBGc7ClOl7J5_oUtnBY7bW-9wObC4';
-    const ZENODO_FILENAME  = 'terms_1.0.tsv'; // the file name on Zenodo; our terms.tsv replaces it
+    const ZENODO_FILENAME  = 'term.tsv.gz';   // (Dec 24, 2026) the file name on Zenodo (gzipped; was terms_1.0.tsv); our terms.tsv replaces it
+    const OLD_ZENODO_FILENAMES = array('terms_1.0.tsv'); // (Dec 24, 2026) still read, from older versions; removed from the new version we upload
+    const LOCAL_FILENAME   = 'terms_1.0.tsv'; // (Dec 24, 2026) our local copy in TB_files keeps its name (ZenodoTraitBankAPI::ZIPPED_ZENODO_FILES)
     // the published columns, in the published order; the sheet's other columns (delete?, new term for dataset, notes) are working columns, not published
     const COLUMNS          = array('attribution', 'definition', 'name', 'type', 'uri', 'parent uris', 'synonym of uri', 'units term',
                                    'symmetrical assoc', 'inverse of', 'incompatible with clade', 'exclusive to clade');
@@ -208,12 +211,9 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         // Returns array('record_id', 'checksum', 'dup_groups' => array("name\ttype" => array(uri, ...))), or false.
         $concept_id = $this->main_datasets['Terms_conceptID'];
         if(!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest Terms version from Zenodo\n"; return false; }
-        $file = null;
-        foreach($latest['files'] as $f) if(basename($f['key']) == self::ZENODO_FILENAME) { $file = $f; break; }
-        if(!$file) { echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . self::ZENODO_FILENAME . "]\n"; return false; }
-        $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
-        if(!$this->download_url_to_file($file['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's " . self::ZENODO_FILENAME . "\n"; return false; }
-        $text = file_get_contents($tmp); unlink($tmp);
+        if(!($file = self::zenodo_terms_file($latest))) return false;
+        if(!($tmp = $this->fetch_zenodo_terms_file($file))) return false; // (Dec 24, 2026) unzipped if it is term.tsv.gz
+        $text = file_get_contents($tmp); $plain_md5 = md5($text); unlink($tmp);
         $content_md5 = self::content_md5($text); // (Dec 23, 2026) for 'identical_to_zenodo': our terms.tsv is LF, theirs may be CRLF
         $lines = explode("\n", $text);
         $h = explode("\t", rtrim($lines[0], "\r"));
@@ -226,8 +226,9 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
             $rec = array(); foreach(self::COLUMNS as $name) { $k = array_search($name, $h, true); $rec[$name] = $k === false ? '' : ($v[$k] ?? ''); }
             $rows[] = $rec;
         }
-        echo "Zenodo's latest Terms: record {$latest['id']}, [" . self::ZENODO_FILENAME . "] " . number_format($n) . " rows\n";
+        echo "Zenodo's latest Terms: record {$latest['id']}, [" . basename($file['key']) . "] " . number_format($n) . " rows\n";
         return array('record_id' => (string) $latest['id'], 'checksum' => strtolower((string) $file['checksum']), 'content_md5' => $content_md5, 'rows' => $rows,
+                     'plain_md5' => $plain_md5, 'file_name' => basename($file['key']), 'keys' => array_map('basename', array_column($latest['files'], 'key')), // (Dec 24, 2026)
                      'dup_groups' => array_filter($groups, fn($uris) => count($uris) > 1));
     }
     static function content_md5($text)
@@ -288,7 +289,8 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
                      // our terms.tsv = Zenodo's latest file: (Dec 23, 2026) the same content, line endings ignored (was: the same md5, byte for byte)
                      'identical_to_zenodo' => $zenodo && $terms_tsv && ($zenodo['content_md5'] ?? '') === self::content_md5(file_get_contents($terms_tsv)),
                      'zenodo_record' => $zenodo ? (string) $zenodo['record_id'] : '', 'local_record' => $this->local_record_id(), // local: our copy in TB_files/
-                     'zenodo_md5' => $zenodo ? preg_replace('/^md5:/', '', $zenodo['checksum']) : '', 'local_md5' => $this->local_terms_md5(), // (Dec 6, 2026) same content, not only the same record ID
+                     'zenodo_md5' => $zenodo ? $zenodo['plain_md5'] : '', 'local_md5' => $this->local_terms_md5(), // (Dec 6, 2026) same content, not only the same record ID
+                                                                                                                     // (Dec 24, 2026) the md5 of Zenodo's file unzipped (term.tsv.gz)
                      'local_from_sheet' => $this->local_from_sheet()); // (Dec 19, 2026) our copy is a Google Sheet applied with apply_googlesheet_to_local(), or null
         if($ret['zenodo_record'] !== '') echo "Our local copy (TB_files, used by the pipelines): " . ($ret['local_record'] === '' ? "none yet" : "record {$ret['local_record']}")
                                            . ($ret['local_record'] === $ret['zenodo_record'] ? ", Zenodo's latest" : "; Zenodo's latest is record {$ret['zenodo_record']}: download it")
@@ -313,7 +315,16 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         if($ret['identical_to_zenodo']) return $ret;
         $options = array('filename' => self::ZENODO_FILENAME, 'publish' => $publish, 'tool' => 'Terms Maintenance'); // 'tool': a line at the bottom of Zenodo's description
         if(isset($this->param['version'])) $options['version'] = (string) $this->param['version'];
-        $up = $this->upload_new_version_to_zenodo($this->main_datasets['Terms_conceptID'], $terms_tsv, $options);
+        // (Dec 24, 2026) uploaded gzipped, as term.tsv.gz (make_gz_of_file(): the same terms always give the same .gz); the old terms_1.0.tsv leaves the new version
+        $tmp_dir = sys_get_temp_dir() . "/terms_upload_" . getmypid() . "_" . mt_rand();
+        $gz = "$tmp_dir/" . self::ZENODO_FILENAME;
+        if(!@mkdir($tmp_dir, 0775, true) || !self::make_gz_of_file($terms_tsv, $gz)) { @unlink($gz); @rmdir($tmp_dir); echo "ERROR: Cannot gzip [$terms_tsv]. Nothing was uploaded.\n"; return $ret; }
+        echo "Gzipped terms.tsv (" . number_format(filesize($terms_tsv)) . " bytes) to [" . self::ZENODO_FILENAME . "] (" . number_format(filesize($gz)) . " bytes): [" . self::ZENODO_FILENAME . "] is what goes to Zenodo\n";
+        $old = array_values(array_filter($zenodo['keys'] ?? array(), fn($k) => $k !== self::ZENODO_FILENAME && (in_array($k, self::OLD_ZENODO_FILENAMES) || self::zenodo_upload_name($k) === self::ZENODO_FILENAME)));
+        foreach($old as $k) echo "[$k] will be removed from the new version (replaced by [" . self::ZENODO_FILENAME . "])\n";
+        if($old) $options['remove_files'] = $old;
+        $up = $this->upload_new_version_to_zenodo($this->main_datasets['Terms_conceptID'], $gz, $options);
+        @unlink($gz); @rmdir($tmp_dir);
         $ret['uploaded'] = $up ? ($up['published'] ? "published record " . $up['record_id'] : "draft " . $up['draft_url']) : false;
         if($up && $up['published']) {
             $this->refresh_local_copy($terms_tsv, (string) $up['record_id']);
@@ -327,25 +338,32 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
            Equal = same record ID (TB_files/22776577.record_id) and same content (our terms_1.0.tsv's md5 = the md5 Zenodo gives): nothing is downloaded.
            Not equal: Zenodo's terms_1.0.tsv is downloaded, its md5 checked, and it overwrites our file (the old one kept as .bak_YYYY-MM-DD, refresh_local_copy()).
            Not generate_csv_new_model.php download_only: it skips a record it already has, so it can't fix "same record, other content".
+           (Dec 24, 2026) A gzipped Zenodo file (term.tsv.gz, the new name) is compared by what it unzips to: it is downloaded first (about
+           0.5 MB), its md5 checked, then unzipped; 'zenodo_md5' is the md5 of the unzipped file. A plain one (terms_1.0.tsv) as before.
            Never touches the Google Sheet, never uploads. Returns the result array, or false on an error. */
         $dry_run = !empty($this->param['dry_run_YN']);
         $concept_id = $this->main_datasets['Terms_conceptID'];
         echo "\nComparing our local Terms copy (TB_files, used by the pipelines) with Zenodo's latest version (concept $concept_id)...\n";
         if(!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest Terms version from Zenodo\n"; return false; }
-        $file = null;
-        foreach($latest['files'] as $f) if(basename($f['key']) == self::ZENODO_FILENAME) { $file = $f; break; }
-        if(!$file) { echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . self::ZENODO_FILENAME . "]\n"; return false; }
+        if(!($file = self::zenodo_terms_file($latest))) return false;
+        $zname = basename($file['key']); $plain = null; // (Dec 24, 2026) $plain: Zenodo's file, downloaded and unzipped (a temp file)
         $record_id = (string) $latest['id']; $zenodo_md5 = preg_replace('/^md5:/', '', strtolower((string) $file['checksum']));
+        if(str_ends_with(strtolower($zname), '.gz')) { // (Dec 24, 2026) compared by what it unzips to
+            echo "Zenodo's [$zname] is gzipped: downloading it to compare what it unzips to...\n";
+            if(!($plain = $this->fetch_zenodo_terms_file($file))) return false;
+            $zenodo_md5 = md5_file($plain);
+        }
         $ret = array('equal' => false, 'downloaded' => false, 'zenodo_record' => $record_id, 'local_record_before' => $this->local_record_id(),
                      'zenodo_md5' => $zenodo_md5, 'local_md5_before' => $this->local_terms_md5(), 'backup' => '',
                      'from_sheet_before' => $this->local_from_sheet()); // (Dec 19, 2026) a Google Sheet applied locally: replaced too, if not equal
         $ret['local_record'] = $ret['local_record_before']; $ret['local_md5'] = $ret['local_md5_before'];
-        echo "Zenodo's latest: record $record_id, [" . self::ZENODO_FILENAME . "] md5 $zenodo_md5\n";
+        echo "Zenodo's latest: record $record_id, [$zname] " . ($plain ? "unzips to md5" : "md5") . " $zenodo_md5\n";
         echo "Our local copy:  " . ($ret['local_record'] === '' ? "no record ID" : "record {$ret['local_record']}") . ", "
            . ($ret['local_md5'] === '' ? "no Terms file found" : "[" . $this->local_terms_file() . "] md5 {$ret['local_md5']}") . "\n";
         if($ret['local_record'] === $record_id && $ret['local_md5'] === $zenodo_md5) {
             $ret['equal'] = true;
-            echo "\nEqual: our local Terms file is Zenodo's latest version (record $record_id), same content. Nothing to download.\n";
+            echo "\nEqual: our local Terms file is Zenodo's latest version (record $record_id), same content. " . ($plain ? "Nothing was changed.\n" : "Nothing to download.\n");
+            if($plain) unlink($plain);
             return $ret;
         }
         $why = array();
@@ -354,12 +372,12 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
         elseif($ret['local_md5'] !== $zenodo_md5) $why[] = "the content differs (md5)";
         if($ret['from_sheet_before']) $why[] = "our copy is the Google Sheet applied on " . $ret['from_sheet_before']['applied'] . " (not on Zenodo): it will be replaced by Zenodo's latest";
         echo "\nNot equal: " . implode("; ", $why) . ".\n";
-        if($dry_run) { echo "Dry run: nothing was downloaded.\n"; return $ret; }
-        $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
-        echo "Downloading Zenodo's [" . self::ZENODO_FILENAME . "] (record $record_id)...\n";
-        if(!$this->download_url_to_file($file['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's " . self::ZENODO_FILENAME . ". Our local copy was not changed.\n"; return false; }
-        if(($got = md5_file($tmp)) !== $zenodo_md5) { unlink($tmp); echo "ERROR: The downloaded file's md5 ($got) isn't Zenodo's ($zenodo_md5). Our local copy was not changed.\n"; return false; }
-        $ok = $this->refresh_local_copy($tmp, $record_id); unlink($tmp);
+        if($dry_run) { if($plain) unlink($plain); echo "Dry run: our local copy was not changed" . ($plain ? '' : ", nothing was downloaded") . ".\n"; return $ret; }
+        if(!$plain) {
+            echo "Downloading Zenodo's [$zname] (record $record_id)...\n";
+            if(!($plain = $this->fetch_zenodo_terms_file($file))) { echo "Our local copy was not changed.\n"; return false; }
+        }
+        $ok = $this->refresh_local_copy($plain, $record_id); unlink($plain);
         if(!$ok) return false;
         $dest = $this->terms_dest(); $bak = "$dest.bak_" . date("Y-m-d");
         $ret['backup'] = $ret['local_md5_before'] !== '' && is_file($bak) ? $bak : '';
@@ -369,6 +387,27 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
                                 : "ERROR: after the download, our local copy is still not Zenodo's latest (record {$ret['local_record']}, md5 {$ret['local_md5']}).\n";
         return $ret['downloaded'] ? $ret : false;
     }
+    private static function zenodo_terms_file($latest)
+    {   // (Dec 24, 2026) the Terms file of a Zenodo version: term.tsv.gz (the new name), else terms_1.0.tsv (older versions). Its files entry, or false.
+        foreach(array_merge(array(self::ZENODO_FILENAME), self::OLD_ZENODO_FILENAMES) as $name)
+            foreach($latest['files'] as $f) if(basename($f['key']) === $name) return $f;
+        echo "ERROR: Zenodo's latest Terms version (record {$latest['id']}) has no [" . implode('] or [', array_merge(array(self::ZENODO_FILENAME), self::OLD_ZENODO_FILENAMES)) . "]\n";
+        return false;
+    }
+    private function fetch_zenodo_terms_file($file)
+    {   /* (Dec 24, 2026) a Zenodo Terms file ($file: a files entry of zenodo_terms_file()) downloaded to a temp file, its md5 checked with Zenodo's,
+           and unzipped when it is a .gz (term.tsv.gz). Returns the path of the plain temp file (the caller deletes it), or false. */
+        $name = basename($file['key']);
+        $tmp = tempnam(sys_get_temp_dir(), 'terms_zenodo_');
+        if(!$this->download_url_to_file($file['url'], $tmp)) { @unlink($tmp); echo "ERROR: Cannot download Zenodo's [$name]\n"; return false; }
+        $want = preg_replace('/^md5:/', '', strtolower((string) ($file['checksum'] ?? '')));
+        if($want !== '' && ($got = md5_file($tmp)) !== $want) { unlink($tmp); echo "ERROR: The downloaded [$name]'s md5 ($got) isn't Zenodo's ($want)\n"; return false; }
+        if(!str_ends_with(strtolower($name), '.gz')) return $tmp;
+        $plain = "$tmp.tsv";
+        $ok = self::extract_gz_file($tmp, $plain); unlink($tmp);
+        if(!$ok) { @unlink($plain); echo "ERROR: Cannot unzip Zenodo's [$name]\n"; return false; }
+        return $plain;
+    }
     protected function record_id_file()
     {   // TB_files/22776577.record_id: the Zenodo record of our local Terms copy (protected: a test points it elsewhere)
         return rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/" . $this->main_datasets['Terms_conceptID'] . ".record_id";
@@ -376,7 +415,7 @@ class TermsMaintenanceAPI extends GenerateTB_Files_Functions
     protected function terms_dest()
     {   // where our local Terms file is (or goes): TB_files/22776577_Terms/input_files/terms_1.0.tsv; '' if the folder isn't found (protected: a test points it elsewhere)
         $local = $this->get_generic_file_path($this->main_datasets['Terms_conceptID'], 'terms');
-        return $local ? dirname($local) . "/" . self::ZENODO_FILENAME : '';
+        return $local ? dirname($local) . "/" . self::LOCAL_FILENAME : ''; // (Dec 24, 2026) LOCAL_FILENAME, was ZENODO_FILENAME (the same name then)
     }
     function local_record_id()
     {   // the Zenodo version (record ID) of our local Terms copy in TB_files/ (used by the pipelines), '' if none

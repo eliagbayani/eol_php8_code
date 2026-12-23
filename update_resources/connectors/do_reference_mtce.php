@@ -70,6 +70,9 @@ php do_reference_mtce.php _ '{"task": "upload_file_toZenodo", "concept_id": "227
       is removed from the new version. A download unzips it back to sources.tsv, so our local master stays sources.tsv.
       (Dec 11, 2026) now gzipped, as sources.tsv.gz (the same file as in the unmappables repo); the older sources.tsv.zip is removed
       from the new version too. Older versions with sources.tsv.zip are still read.
+      (Dec 24, 2026) Every file is gzipped, under its new name (the Data Managers' convention: lower case, singular): our master as
+      source.tsv.gz (sources.tsv.gz leaves the new version; our local master stays sources.tsv), any other file by zenodo_upload_name(),
+      e.g. "file": "traits" -> trait.tsv.gz (the latest version's traits.tsv, Traits.tsv.gz, ... leave the new version).
       Stops at a draft, to be reviewed and published on Zenodo. Optional: "file": "traits", "version": "2026-10-28",
       "dry_run_YN": 1 (only says what would be done on Zenodo: the files it would add and remove; nothing is changed).
       Stops and uploads nothing if Zenodo has changes we don't have yet (an unmerged Zenodo copy, or a newer version than our download).
@@ -133,7 +136,7 @@ Leaving out "publish": 1 in step 2 stops at a draft for review on Zenodo.
 
 
 
-Note: every time unmappable_identifiers.tsv or our master sources.tsv changes, it is also copied (the master gzipped, as sources.tsv.gz) to
+Note: every time unmappable_identifiers.tsv or our master sources.tsv changes, it is also copied (the master gzipped, as source.tsv.gz; sources.tsv.gz before Dec 24, 2026) to
 /Volumes/Crucial_2TB/Desktop_Main/GitHub/unmappable_reference_identifiers/
 */
 include_once(dirname(__FILE__) . "/../../config/environment.php");

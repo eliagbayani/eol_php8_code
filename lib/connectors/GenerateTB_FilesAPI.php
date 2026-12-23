@@ -53,7 +53,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         // step 0:
         $this->orig_taxon_input_file = self::get_orig_input_file($this->concept_id, 'taxon');               //print_r($this->orig_taxon_input_file); exit;
         $this->orig_occurrence_input_file = self::get_orig_input_file($this->concept_id, 'occurrence');     //print_r($this->orig_occurrence_input_file); exit("\n".count($this->orig_occurrence_input_file)."\n");
-        // (Dec 22, 2026) the trait rows' values the convert took from the Data Managers' occurrences file: left out of Traits.tsv (write_Traits_input_file())
+        // (Dec 22, 2026) the trait rows' values the convert took from the Data Managers' occurrences file: left out of trait.tsv (write_Traits_input_file())
         $this->occ_filled = $this->concept_id ? self::occurrence_filled_fields($this->concept_id, $this->orig_occurrence_input_file) : array();
 
         // step 0.1: check input files for duplicate IDs (reported on screen and in the debug file)
@@ -82,7 +82,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         $tbl = "http://rs.tdwg.org/dwc/terms/taxon";                if($meta = @$tables[$tbl][0]) self::process_table($meta, 'data_chain_linkup');
 
         if(@$this->with_associationsYN) { // (Dec 9, 2026)
-            echo "\nAssociation rows written to Traits.tsv: " . (int) @$this->debug_counts['association rows written to Traits.tsv'];
+            echo "\nAssociation rows written to trait.tsv: " . (int) @$this->debug_counts['association rows written to trait.tsv'];
             $n = 0; foreach(@$this->debug['associations not written'] ?: array() as $rows) $n += count($rows);
             echo "\nAssociations not written: $n" . ($n ? " (see " . $this->checkErrors_hint() . ")" : '') . "\n";
         }
@@ -225,7 +225,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
     }
     private function check_orphan_occurrences()
     {   // data_chain_linkup() goes through the taxon table, so an occurrence whose taxonID has no taxon row is never reached
-        // and its MoF is silently left out of Traits.tsv
+        // and its MoF is silently left out of trait.tsv
         // e.g. 22923616 (Fungi): occurrence taxonID [Caliciella parasitica] but the taxon row has taxonID [Arthonia Ach. s.l.]
         $orphans = 0; $mofs = 0; $orphan_debug = array();
         foreach(@$this->info_taxonID_occurrenceIDs ?: array() as $taxonID => $occurrenceIDs) {
@@ -242,7 +242,7 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
             }
         }
         if($orphans) {
-            $warning = "WARNING: $orphans case(s) with a taxonID not in the taxon table, $mofs MoF record(s) not written to Traits.tsv.";
+            $warning = "WARNING: $orphans case(s) with a taxonID not in the taxon table, $mofs MoF record(s) not written to trait.tsv.";
             echo "\n$warning See " . $this->checkErrors_hint() . ".\n";
             $this->debug["orphan cases: taxonID not in taxon table, MoF not written\n$warning"] = $orphan_debug; //2-line heading in the debug file
         }
@@ -381,8 +381,8 @@ class GenerateTB_FilesAPI extends GenerateTB_Files_Functions
         self::save2json($occurrenceID, $arr, 'mof');        
     }
     private function buildup_association($rec)
-    {   // (Dec 9, 2026) association.tab of a TB_dwca: made by ConvertNewModel_2DwCA.php from the Traits.tsv rows with targetTaxonID.
-        // Written back to Traits.tsv as association rows by write_Traits_input_file() (target columns: targetTaxonID, targetScientificName, targetTaxonKey).
+    {   // (Dec 9, 2026) association.tab of a TB_dwca: made by ConvertNewModel_2DwCA.php from the trait.tsv rows with targetTaxonID.
+        // Written back to trait.tsv as association rows by write_Traits_input_file() (target columns: targetTaxonID, targetScientificName, targetTaxonKey).
         /*Array(
             [associationID] => assoc_1
             [occurrenceID] => 0c90b41e692935f1c2df66ee36c3dfe4

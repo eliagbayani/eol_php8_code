@@ -18,7 +18,7 @@ class ZenodoTraitBankAPI
     /* (Dec 14, 2026) the traitbank community (https://zenodo.org/communities/traitbank/) has 3 groups of records, see traitbank_group():
          'data_managers' - the Data Managers' datasets (22 as of Dec 2026): curated by hand on Zenodo; our pipeline READS them (refresh, 03 Generate TB Files)
          'special'       - Sources (references), Terms and the Reference Hierarchy: SPECIAL_DATASETS
-         'from_dwca'     - Taxon.tsv + Traits.tsv converted from a legacy DwCA, keyword DWCA_KEYWORD: our pipeline WRITES them
+         'from_dwca'     - taxon.tsv + trait.tsv (gzipped; Taxon.tsv + Traits.tsv before Dec 24, 2026) converted from a legacy DwCA, keyword DWCA_KEYWORD: our pipeline WRITES them
                            (process_legacy_dwca.php upload_dwcaTraits_2Zenodo); never downloaded or processed as a Data Managers' dataset */
     const SPECIAL_DATASETS = array(22776838 => 'Sources', 22776577 => 'Terms', 22776209 => 'Reference Hierarchy'); // concept IDs
     const DWCA_KEYWORD = 'TraitBank from DwCA';
@@ -30,11 +30,13 @@ class ZenodoTraitBankAPI
     const PROTECTED_INPUT_FILES = array('22776838' => array('sources.tsv')); // 22776838 = References (Sources)
     // Zenodo files with an old name: renamed right after a download, so our tools only see the new name.
     // e.g. References versions published before Nov 27, 2026 have references.tsv (no header row), now sources.tsv.
-    // (Dec 14, 2026) the gzip rule, decided per record (Dec 21, 2026: 40 MB, was 50 MB; Dec 15, 2026: 50 MB, was 25 MB): if any data file of a record is GZIP_THRESHOLD_MB or more, all its data files
-    // are uploaded gzipped (one .gz each, "gzip -n -9"), with checksums.sha256 of the unzipped files; below it, they stay plain.
-    // See prepare_zenodo_upload_files(). (The master sources.tsv has its own rule: always sources.tsv.gz.)
-    const GZIP_THRESHOLD_MB = 40; // (Dec 21, 2026) was 50: Botany Literature's 49.3 MB Traits.tsv went up plain at about 30 KB/s and failed at 82% (Zenodo cut it off:
-                                  // less than 10 KB/s for 120 s). (Dec 15, 2026) 50, was 25. MB = 1024 * 1024 bytes.
+    // (Dec 24, 2026) the Data Managers' convention for NEW versions on Zenodo (old versions stay as they are):
+    //   - every file we upload is gzipped (one .gz each, "gzip -n -9"); a record with several data files also gets checksums.sha256
+    //     (SHA-256 of the unzipped files). See prepare_zenodo_upload_files(). (Was: only when a file was 40 MB or more, GZIP_THRESHOLD_MB.)
+    //   - file names are lower case and singular: taxon.tsv.gz, trait.tsv.gz, occurrence.tsv.gz, source.tsv.gz, term.tsv.gz
+    //     (and hierarchy.tsv.gz, which we only compare, compare_local_DH_to_zenodo()). Our generated files have these names locally too
+    //     (taxon.tsv, trait.tsv, occurrence.tsv); the 2 masters keep their local names (sources.tsv, terms_1.0.tsv), see ZIPPED_ZENODO_FILES.
+    //   Readers accept both: get_generic_file_path() (aliases, case ignored) and find_data_file().
     const RENAMED_ZENODO_FILES = array('22776838' => array('references.tsv' => 'sources.tsv'));
     // (Dec 7, 2026) Zenodo files kept zipped: our local file is uploaded as <name>.zip (the plain file is removed from the new version),
     // and a downloaded <name>.zip is unzipped right away to <name>, so our tools only ever see the plain file, e.g. sources.tsv.
@@ -42,8 +44,11 @@ class ZenodoTraitBankAPI
     // (Dec 11, 2026) the master sources.tsv is gzipped, as sources.tsv.gz (Data Managers' plan: one .gz per file, see Dec10_note_to_DM_Zenodo_gz_checksums.md).
     // The FIRST name listed for a file is how it is uploaded; the others are still read, for older versions (records up to 25065049 have sources.tsv.zip).
     // A .gz is made by make_gz_of_file(), a .zip by make_zip_of_file(): both give the same bytes for the same content.
-    const ZIPPED_ZENODO_FILES = array('22776838' => array('sources.tsv.gz' => 'sources.tsv', 'sources.tsv.zip' => 'sources.tsv'),
+    // (Dec 24, 2026) the new names (see above): our master sources.tsv is uploaded as source.tsv.gz, our terms_1.0.tsv as term.tsv.gz.
+    const ZIPPED_ZENODO_FILES = array('22776838' => array('source.tsv.gz' => 'sources.tsv', 'sources.tsv.gz' => 'sources.tsv', 'sources.tsv.zip' => 'sources.tsv'),
+                                      '22776577' => array('term.tsv.gz' => 'terms_1.0.tsv'),
                                       '23073330' => array('taxon.txt.zip' => 'taxon.txt', 'traits.tsv.zip' => 'traits.tsv'));
+    const GITHUB_MASTER_NAME = 'source.tsv.gz'; // (Dec 24, 2026; was sources.tsv.gz) the master's name in the GitHub repo, as on Zenodo
 
     // Local working copy of the GitHub repo EOL/unmappable_reference_identifiers. Each time our unmappable_identifiers.tsv or our
     // master sources.tsv changes, it is copied here by copy_to_github_folder() (the master gzipped, as sources.tsv.gz, since Dec 11, 2026).
@@ -436,6 +441,34 @@ class ZenodoTraitBankAPI
         }
         return $hit;
     }
+    // (Dec 24, 2026) the new names are singular (trait.tsv, ...); the older ones plural (traits.tsv, Traits.tsv, ...): readers accept both
+    const NAME_ALIASES = array('occurrence' => 'occurrences', 'trait' => 'traits', 'source' => 'sources', 'term' => 'terms');
+    static function name_aliases($basename)
+    {   /* (Dec 24, 2026) a file's base name and its other form (singular <-> plural), the given one first, e.g. 'Traits' -> ['Traits', 'trait'],
+           'occurrence' -> ['occurrence', 'occurrences'], 'taxon' -> ['taxon']. The other form is lower case (find_file_ci() ignores case). */
+        $low = strtolower((string) $basename);
+        foreach (self::NAME_ALIASES as $one => $many) {
+            if ($low === $one)  return array($basename, $many);
+            if ($low === $many) return array($basename, $one);
+        }
+        return array($basename);
+    }
+    static function find_data_file($dir, $kind)
+    {   /* (Dec 24, 2026) the real name of a dataset's data file in $dir, $kind 'taxon', 'trait' or 'occurrence': [kind].tsv (the new name),
+           else [kind]s.tsv, case ignored. E.g. 'trait' finds trait.tsv, or Traits.tsv in a folder processed before Dec 24, 2026. null if none. */
+        foreach (array("$kind.tsv", "{$kind}s.tsv") as $name) if (($f = self::find_file_ci($dir, $name)) !== null) return $f;
+        return null;
+    }
+    static function zenodo_upload_name($name)
+    {   /* (Dec 24, 2026) a local file's name on Zenodo by the new convention: lower case, singular, gzipped, e.g. 'Traits.tsv' -> 'trait.tsv.gz',
+           'occurrences.txt' -> 'occurrence.txt.gz', 'terms_1.0.tsv' -> 'term.tsv.gz', 'taxon.tsv' -> 'taxon.tsv.gz' (the extension is kept). */
+        $name = strtolower(basename((string) $name));
+        if (str_ends_with($name, '.gz')) $name = substr($name, 0, -3);
+        if (!preg_match('/^(.+?)(\.[a-z0-9]+)$/', $name, $m)) return "$name.gz";
+        $stem = preg_replace('/_\d+(?:\.\d+)*$/', '', $m[1]); // a version: terms_1.0 -> terms
+        foreach (self::NAME_ALIASES as $one => $many) if ($stem === $many) $stem = $one;
+        return $stem . $m[2] . '.gz';
+    }
     private function unzip_gz_data_files($dest_dir)
     {   /* (Dec 21, 2026) right after a download/extraction: each <name>.tsv.gz / <name>.txt.gz left in $dest_dir -> <name>.tsv|.txt, and the .gz
            is deleted. E.g. a dataset whose latest version is one we uploaded gzipped (Taxon.tsv.gz, Traits.tsv.gz, checksums.sha256, see
@@ -475,12 +508,12 @@ class ZenodoTraitBankAPI
         return $dir;
     }
     function zipped_zenodo_name($concept_id, $filename)
-    {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'sources.tsv.gz' (Dec 11, 2026; was .zip); null if not zipped
+    {   // (Dec 7, 2026) the name of the zip our local file is uploaded as, e.g. (22776838, 'sources.tsv') -> 'source.tsv.gz' (Dec 24, 2026; sources.tsv.gz from Dec 11, a .zip before); null if not zipped
         $zip = array_search($filename, self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), true); // the first one listed
         return $zip === false ? null : $zip;
     }
     function zipped_zenodo_names($concept_id, $filename)
-    {   // (Dec 11, 2026) every compressed name of our local file on Zenodo, the upload name first, e.g. (22776838, 'sources.tsv') -> ['sources.tsv.gz', 'sources.tsv.zip']
+    {   // (Dec 11, 2026) every compressed name of our local file on Zenodo, the upload name first, e.g. (22776838, 'sources.tsv') -> ['source.tsv.gz', 'sources.tsv.gz', 'sources.tsv.zip']
         return array_keys(self::ZIPPED_ZENODO_FILES[(string) $concept_id] ?? array(), $filename, true);
     }
     static function compress_file($file, $dest, $entry_name = null)
@@ -830,7 +863,7 @@ class ZenodoTraitBankAPI
         return $n + ($no_final ? 1 : 0);
     }
     function copy_to_github_folder($file)
-    {   // copies $file to GITHUB_COPY_FOLDER (same file name; the master as sources.tsv.gz), but only if it is one of the 2 files kept there:
+    {   // copies $file to GITHUB_COPY_FOLDER (same file name; the master as source.tsv.gz, GITHUB_MASTER_NAME), but only if it is one of the 2 files kept there:
         //   CONTENT_RESOURCE_LOCAL_PATH/unmappable_identifiers.tsv
         //   our master sources: CONTENT_RESOURCE_LOCAL_PATH/TB_files/22776838_*/input_files/sources.tsv
         // other files (e.g. test copies) are ignored. Returns the path of the copy, or false.
@@ -842,8 +875,9 @@ class ZenodoTraitBankAPI
         if (!$tracked) return false;
         // (Dec 11, 2026) the master goes to the repo gzipped, as sources.tsv.gz (77,646 rows after the FishBase references were added).
         // gzencode() writes no file name and no time stamp, so the same master always gives the same .gz: no git change unless the master changed.
+        // (Dec 24, 2026) as source.tsv.gz (GITHUB_MASTER_NAME, the name on Zenodo; was sources.tsv.gz): the old one is removed, see the end
         $gzip = (basename($real) === 'sources.tsv');
-        $dest = static::GITHUB_COPY_FOLDER . basename($real) . ($gzip ? '.gz' : '');
+        $dest = static::GITHUB_COPY_FOLDER . ($gzip ? self::GITHUB_MASTER_NAME : basename($real));
         if (!is_dir(static::GITHUB_COPY_FOLDER)) { echo "NOTE: GitHub folder not found, [" . basename($real) . "] not copied: [" . static::GITHUB_COPY_FOLDER . "]\n"; return false; }
         $md5_real = md5_file($real);
         $md5_dest = !is_file($dest) ? '' : ($gzip ? md5((string) @gzdecode((string) file_get_contents($dest))) : md5_file($dest)); // for the .gz: md5 of what it unzips to
@@ -861,6 +895,13 @@ class ZenodoTraitBankAPI
         $plain = static::GITHUB_COPY_FOLDER . basename($real);
         if ($gzip && is_file($plain)) echo "NOTE: the plain [" . basename($real) . "] is still in the GitHub folder. The repo now keeps [" . basename($dest) . "] instead; "
                                         . "remove the plain one from the repo with: cd \"" . static::GITHUB_COPY_FOLDER . "\" && git rm " . basename($real) . "\n";
+        // (Dec 24, 2026) the master's old name in the repo (sources.tsv.gz) is removed once source.tsv.gz is there; git shows it as a rename to commit
+        $old = static::GITHUB_COPY_FOLDER . 'sources.tsv.gz';
+        if ($gzip && $old !== $dest && is_file($old) && is_file($dest)) {
+            if (unlink($old)) echo "Removed the old name [sources.tsv.gz] from the GitHub folder (the repo now keeps [" . basename($dest) . "]). Commit the rename: cd \""
+                                   . static::GITHUB_COPY_FOLDER . "\" && git add -A sources.tsv.gz " . basename($dest) . " && git commit -m \"sources.tsv.gz renamed source.tsv.gz\"\n";
+            else echo "WARNING: Cannot remove the old [sources.tsv.gz] from the GitHub folder; remove it by hand (the repo now keeps [" . basename($dest) . "])\n";
+        }
         return $dest;
     }
     protected function compare_with_zenodo_copy($local_file, $zenodo_copy)
@@ -1223,14 +1264,30 @@ class ZenodoTraitBankAPI
         exec("sha256sum " . escapeshellarg($path) . " 2>/dev/null", $out, $rc);
         return ($rc == 0 && preg_match('/^([0-9a-f]{64})\b/', (string) @$out[0], $m)) ? $m[1] : '';
     }
-    function compare_with_published_checksums($latest, $files)
+    function compare_with_published_checksums($latest, $files, &$as = null)
     {   /* (Dec 14, 2026) are our local files the ones Zenodo's latest version has? Read from that version's checksums.sha256 (a few hundred
            bytes: the data files aren't downloaded), compared with our files' SHA-256. Works whatever way the files were compressed.
            $latest: from get_zenodo_info_using_conceptID(); $files: name => local path, e.g. 'Traits.tsv' => '.../input_files/Traits.tsv'.
-           Returns name => 'unchanged' | 'changed' | 'new' (not in the published list), or false if the version has no (readable) checksums.sha256. */
+           Returns name => 'unchanged' | 'changed' | 'new' (not in the published list), or false if the version has no (readable) checksums.sha256.
+           (Dec 24, 2026) a name published under its old name (e.g. 'Taxon.tsv' for 'taxon.tsv', 'Traits.tsv' for 'trait.tsv') is compared with
+           that one; $as gets name => the published name it was compared with, when the two differ. */
+        $as = array();
+        if (!($published = $this->read_published_checksums($latest))) return false;
+        $ret = array();
+        foreach ($files as $name => $path) {
+            $pub = $name;
+            if (!isset($published[$name])) foreach (array_keys($published) as $p) if (self::zenodo_upload_name($p) === self::zenodo_upload_name($name)) { $pub = $as[$name] = $p; break; }
+            if (!isset($published[$pub])) { $ret[$name] = 'new'; continue; }
+            $ret[$name] = (self::file_sha256($path) === $published[$pub]) ? 'unchanged' : 'changed';
+        }
+        return $ret;
+    }
+    function read_published_checksums($latest)
+    {   /* (Dec 24, 2026, from compare_with_published_checksums()) the checksums.sha256 of a Zenodo version: unzipped name => SHA-256, in its order.
+           null if the version has no checksums.sha256; false if it has one that can't be read. */
         $url = null;
         foreach ($latest['files'] ?? array() as $f) if (($f['key'] ?? '') === 'checksums.sha256') $url = $f['url'];
-        if (!$url) return false;
+        if (!$url) return null;
         $ch = curl_init($url);
         curl_setopt_array($ch, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_USERAGENT => 'EOL-Zenodo-connector/1.0',
                                      CURLOPT_CONNECTTIMEOUT => 60, CURLOPT_TIMEOUT => 180));
@@ -1244,31 +1301,22 @@ class ZenodoTraitBankAPI
         $published = array();
         foreach (preg_split('/\r?\n/', (string) $body) as $line) if (preg_match('/^([0-9a-f]{64})\s+\*?(.+)$/', trim($line), $m)) $published[$m[2]] = $m[1];
         if (!$published) { echo "NOTE: Cannot read the published checksums.sha256 [$url]\n"; return false; }
-        $ret = array();
-        foreach ($files as $name => $path) {
-            if (!isset($published[$name])) { $ret[$name] = 'new'; continue; }
-            $ret[$name] = (self::file_sha256($path) === $published[$name]) ? 'unchanged' : 'changed';
-        }
-        return $ret;
+        return $published;
     }
     function prepare_zenodo_upload_files($files, $work_dir)
-    {   /* (Dec 14, 2026) the files to upload to one Zenodo record, by the gzip rule (GZIP_THRESHOLD_MB, 40 MB), decided per record.
-           $files: name on Zenodo => local path, e.g. array('Taxon.tsv' => '.../input_files/Taxon.tsv', 'Traits.tsv' => '...').
-           - All below the threshold: returned as they are (plain .tsv).
-           - Any at or above it: every file is gzipped into $work_dir (gzip -n -9: no name or time stamp, so the same data always gives the
-             same .gz and MD5), plus checksums.sha256 with the SHA-256 of each UNZIPPED file. Streamed by the shell, so big files
-             (GloBI's 2.8 GB Traits.tsv) aren't loaded into memory. The originals are not changed.
+    {   /* (Dec 14, 2026) the files to upload to one Zenodo record.
+           $files: unzipped name on Zenodo => local path, e.g. array('taxon.tsv' => '.../input_files/taxon.tsv', 'trait.tsv' => '...').
+           (Dec 24, 2026) every file is gzipped, whatever its size (the Data Managers' convention; was: only when a file was 40 MB or more):
+           each one into $work_dir (gzip -n -9: no name or time stamp, so the same data always gives the same .gz and MD5), plus
+           checksums.sha256 with the SHA-256 of each UNZIPPED file. Streamed by the shell, so big files (GloBI's 2.8 GB trait file) aren't
+           loaded into memory. The originals are not changed.
            Check 1 (before uploading): each .gz passes "gzip -t" and unzips to the SHA-256 in checksums.sha256.
-           Returns name on Zenodo => local path (e.g. 'Taxon.tsv.gz' => '[work_dir]/Taxon.tsv.gz', ..., 'checksums.sha256' => ...), or false. */
-        $limit = self::GZIP_THRESHOLD_MB * 1024 * 1024;
-        $gzip = false;
+           Returns name on Zenodo => local path (e.g. 'taxon.tsv.gz' => '[work_dir]/taxon.tsv.gz', ..., 'checksums.sha256' => ...), or false. */
         foreach ($files as $name => $path) {
             if (!is_file($path) || filesize($path) == 0) { echo "ERROR: No file, or empty file [$path]\n"; return false; }
-            echo "  $name: " . number_format(filesize($path)) . " bytes\n";
-            if (filesize($path) >= $limit) $gzip = true;
+            echo "  $name: " . number_format(filesize($path)) . " bytes" . (basename($path) !== $name ? " (local [" . basename($path) . "])" : '') . "\n";
         }
-        if (!$gzip) { echo "Every file is below " . self::GZIP_THRESHOLD_MB . " MB: uploaded as plain files.\n"; return $files; }
-        echo "A file is " . self::GZIP_THRESHOLD_MB . " MB or more: every file is gzipped, with checksums.sha256.\n";
+        echo "Every file is gzipped, with checksums.sha256.\n";
         if (is_dir($work_dir)) foreach (glob("$work_dir/*") as $old) @unlink($old);
         elseif (!mkdir($work_dir, 0775, true)) { echo "ERROR: Cannot make [$work_dir]\n"; return false; }
         $sha = function ($cmd) { // first word of the command's output: a SHA-256, or ''
@@ -1990,15 +2038,19 @@ class ZenodoTraitBankAPI
            no cache), and ours are computed here (md5_file: a few seconds for the 1.2 GB file).
            Same = same size and MD5 as Zenodo's file of the same name. If the latest version has no file of that name (e.g. a new
            tbHierarchyV093.tsv), ours is compared with each of its files, and the result says so.
+           (Dec 24, 2026) A gzipped file on Zenodo (the new convention, e.g. hierarchy.tsv.gz) can't be compared by its MD5: when no plain file
+           is ours, each .gz is streamed and unzipped in memory, never saved (zenodo_gz_content_md5(); about 150 MB for the hierarchy), and
+           the size and MD5 of what it unzips to are compared with ours. Then 'zenodo_unzipped' = true.
            Returns array('same', 'zenodo_record', 'zenodo_file', 'zenodo_size', 'zenodo_md5', 'local_file', 'local_size', 'local_md5',
-           'zenodo_title', 'zenodo_published', 'zenodo_files' (name => size, md5), 'local_modified'), or false.
+           'zenodo_title', 'zenodo_published', 'zenodo_files' (name => size, md5), 'local_modified', 'zenodo_unzipped',
+           'zenodo_unzipped_files' (a .gz's name => size, md5 of what it unzips to)), or false.
            Also a button on the Terms Maintenance page (applications/terms_maintenance/main.php): [Compare local DH to Zenodo]. */
         require_library('connectors/DHConnLib_TB');
         $concept_id = 22776209;
         $file = trim((string) @$this->param['file']);
         if ($file === '') $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . '/' . DHConnLib_TB::DH_FILE;
         elseif ($file[0] !== '/') $file = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . '/' . $file;
-        echo "\nTraitBank Reference Hierarchy (concept $concept_id): our local file vs Zenodo's latest version. Nothing is downloaded.\n";
+        echo "\nTraitBank Reference Hierarchy (concept $concept_id): our local file vs Zenodo's latest version. Nothing is saved or changed.\n";
         if (!is_file($file)) { echo "ERROR: Our local file [$file] doesn't exist\n"; return false; }
         if (!($latest = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { echo "ERROR: Cannot get the latest version from Zenodo\n"; return false; }
         $zfiles = array(); // name => array(size, md5)
@@ -2013,7 +2065,7 @@ class ZenodoTraitBankAPI
         $ret = array('same' => false, 'zenodo_record' => (string) $latest['id'], 'zenodo_file' => '', 'zenodo_size' => null, 'zenodo_md5' => '',
                      'local_file' => $file, 'local_size' => $size, 'local_md5' => $md5,
                      'zenodo_title' => (string) $latest['title'], 'zenodo_published' => (string) $latest['publication_date'], 'zenodo_files' => $zfiles,
-                     'local_modified' => date('Y-m-d H:i', filemtime($file)));
+                     'local_modified' => date('Y-m-d H:i', filemtime($file)), 'zenodo_unzipped' => false, 'zenodo_unzipped_files' => array());
         if (isset($zfiles[$name])) {
             $z = $zfiles[$name];
             $ret['zenodo_file'] = $name; $ret['zenodo_size'] = $z['size']; $ret['zenodo_md5'] = $z['md5'];
@@ -2032,11 +2084,65 @@ class ZenodoTraitBankAPI
                 echo "Result: SAME content. Zenodo's latest version has no [$name], but its [$k] is the same file (same size, same md5).\n";
                 break;
             }
-            if (!$ret['same']) echo "Result: DIFFERENT. Zenodo's latest version has no [$name], and none of its files is ours (size and md5). "
-                . "It may be a newer version of the hierarchy: see the file names above.\n";
+            // (Dec 24, 2026) a .gz (e.g. hierarchy.tsv.gz): what it unzips to, streamed (never saved)
+            $streamed = false;
+            if (!$ret['same']) foreach ($latest['files'] as $f) {
+                if (!preg_match('/\.gz$/i', (string) $f['key'])) continue;
+                echo "  [{$f['key']}] is gzipped: streaming and unzipping it in memory (not saved) to compare what it unzips to...\n";
+                $streamed = true;
+                if (!($u = $this->zenodo_gz_content_md5($f['url'], $zfiles[$f['key']]['md5']))) { echo "  ERROR: [{$f['key']}] could not be read; not compared\n"; continue; }
+                echo "  [{$f['key']}] unzips to " . number_format($u['size']) . " bytes, md5 {$u['md5']}\n";
+                $ret['zenodo_unzipped_files'][$f['key']] = array('size' => $u['size'], 'md5' => $u['md5']); // for the page's table
+                if ($u['size'] === $size && $u['md5'] === $md5) {
+                    $ret['same'] = true; $ret['zenodo_unzipped'] = true; $ret['zenodo_file'] = $f['key']; $ret['zenodo_size'] = $u['size']; $ret['zenodo_md5'] = $u['md5'];
+                    echo "Result: SAME content. Zenodo's [{$f['key']}] unzips to exactly our [$name] (same size, same md5).\n";
+                    break;
+                }
+            }
+            if (!$ret['same']) echo "Result: DIFFERENT. Zenodo's latest version has no [$name], and none of its files is ours (size and md5"
+                . ($streamed ? "; a gzipped one by what it unzips to" : '') . "). It may be a newer version of the hierarchy: see the file names above.\n";
+            if ($streamed) { echo "Nothing was saved or changed.\n"; return $ret; }
         }
         echo "Nothing was downloaded or changed.\n";
         return $ret;
+    }
+    function zenodo_gz_content_md5($url, $gz_md5 = '')
+    {   /* (Dec 24, 2026) a gzipped file on Zenodo (e.g. hierarchy.tsv.gz), downloaded as a stream and unzipped in memory, chunk by chunk:
+           nothing is saved, and a big file never fills the memory. $gz_md5: Zenodo's MD5 of the .gz, checked when given.
+           Returns array('size' => bytes it unzips to, 'md5' => MD5 of what it unzips to, 'gz_bytes', 'gz_md5'), or false (printed why).
+           Tried up to 3 times (Zenodo sometimes answers 503 for a while). Also for file:// URLs (tests). */
+        for ($try = 1; $try <= 3; $try++) {
+            $inf = inflate_init(ZLIB_ENCODING_GZIP);
+            $h = hash_init('md5'); $hz = hash_init('md5'); $st = array('size' => 0, 'gz' => 0, 'err' => '', 'end' => false);
+            $ch = curl_init($url);
+            curl_setopt_array($ch, array(CURLOPT_FOLLOWLOCATION => true, CURLOPT_USERAGENT => 'EOL-Zenodo-connector/1.0', CURLOPT_CONNECTTIMEOUT => 60,
+                CURLOPT_TIMEOUT => 3600, CURLOPT_FAILONERROR => true,
+                CURLOPT_WRITEFUNCTION => function ($ch, $data) use ($inf, $h, $hz, &$st) {
+                    hash_update($hz, $data); $st['gz'] += strlen($data);
+                    $out = @inflate_add($inf, $data, ZLIB_SYNC_FLUSH);
+                    if ($out === false) { $st['err'] = "it is not a sound gzip file"; return 0; } // 0: curl stops
+                    hash_update($h, $out); $st['size'] += strlen($out);
+                    $st['end'] = (inflate_get_status($inf) === ZLIB_STREAM_END); // the gzip stream's end was read
+                    return strlen($data);
+                }));
+            $ok = curl_exec($ch);
+            $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); $cerr = curl_error($ch);
+            if ($ok && $st['err'] === '') {
+                if (!$st['end']) { // its end not read yet (a FINISH after the end would be a "buffer error": only when needed)
+                    $out = @inflate_add($inf, '', ZLIB_FINISH);
+                    if ($out === false || inflate_get_status($inf) !== ZLIB_STREAM_END) $st['err'] = "it ends too early (not a complete gzip file)";
+                    else { hash_update($h, $out); $st['size'] += strlen($out); }
+                }
+                $gz = hash_final($hz);
+                if ($st['err'] === '' && $gz_md5 !== '' && $gz !== strtolower($gz_md5)) $st['err'] = "its MD5 ($gz) isn't Zenodo's ($gz_md5)";
+                if ($st['err'] === '') return array('size' => $st['size'], 'md5' => hash_final($h), 'gz_bytes' => $st['gz'], 'gz_md5' => $gz);
+                echo "  ERROR: [$url]: " . $st['err'] . "\n"; return false;
+            }
+            if ($st['err'] !== '') { echo "  ERROR: [$url]: " . $st['err'] . "\n"; return false; }
+            echo "  Cannot download [$url] (HTTP $code" . ($cerr !== '' ? ", $cerr" : '') . ")" . ($try < 3 ? ", trying again in 20 s" : '') . "\n";
+            if ($try < 3) sleep(20);
+        }
+        return false;
     }
     function check_processed_TraitBank_datasets()
     {   /* Report only, changes nothing: what each Data Managers' dataset needs, in the loop of the Data Managers' plan (Dec 21, 2026): they publish
@@ -2206,19 +2312,21 @@ class ZenodoTraitBankAPI
         //            'occurrence' and 'occurrences' are interchangeable: either one finds occurrence.tsv|.txt or occurrences.tsv|.txt
         //            (Dec 21, 2026) case is ignored: 'traits' also finds Traits.tsv (our processed files, when a dataset's latest version on Zenodo
         //            is one we uploaded); the exact case wins if both exist. See find_file_ci().
+        //            (Dec 24, 2026) singular and plural are interchangeable, as 'occurrence(s)': 'trait'/'traits', 'source'/'sources', 'term'/'terms'
+        //            (the new names: trait.tsv, ...; see NAME_ALIASES). The given name is tried first.
         // folder name uses the current title (cached lookup), the same way do_zenodo_stuff() names it when extracting
         if (!($arr = $this->get_zenodo_info_using_conceptID($concept_id))) return false;
         $folder_name = $this->get_dataset_folder_name($concept_id, $arr['title']);  //e.g. '23067562_Bioc_and_Natu_Prod'               -> raw files from Zenodo
         if($processedYN) $folder_name .= '_TraitBank';                          //e.g. '23067562_Bioc_and_Natu_Prod_TraitBank' -> prod of name-matching already
         $dir = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files/$folder_name/input_files/";
         if (($exact = self::find_file_ci($dir, $basename)) !== null) return $dir . $exact; // exact name given, e.g. 'occurrences.txt'
-        $aliases = array('occurrence' => array('occurrence', 'occurrences'), 'occurrences' => array('occurrences', 'occurrence'));
+        $names = self::name_aliases($basename); // e.g. 'Traits' -> ['Traits', 'trait']; 'occurrence' -> ['occurrence', 'occurrences']
         $candidates = array();
-        foreach ($aliases[$basename] ?? array($basename) as $name) { $candidates[] = "$name.tsv"; $candidates[] = "$name.txt"; } // the given name first, .tsv first = preferred
+        foreach ($names as $name) { $candidates[] = "$name.tsv"; $candidates[] = "$name.txt"; } // the given name first, .tsv first = preferred
         $found = array();
         foreach ($candidates as $c) if (($f = self::find_file_ci($dir, $c)) !== null && !in_array($f, $found, true)) $found[] = $f; // real names, e.g. Traits.tsv
         if ($found && strcasecmp(basename($found[0], '.' . pathinfo($found[0], PATHINFO_EXTENSION)), $basename) !== 0) echo "Using [$found[0]] for [$basename]\n";
-        if (!$found && ($versioned = self::find_versioned_file($dir, $aliases[$basename] ?? array($basename)))) {
+        if (!$found && ($versioned = self::find_versioned_file($dir, $names))) {
             if (!preg_match('/ \(\d+\)\.(tsv|txt)$/', $versioned)) echo "Using versioned file [$versioned] for [$basename]\n"; // shown for e.g. terms_0.9.tsv; not for numbered copies e.g. 'taxon (2).tsv'
             return $dir . $versioned;
         }

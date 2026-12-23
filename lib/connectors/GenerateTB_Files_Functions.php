@@ -227,19 +227,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
         @unlink($dest);
         return array((array) $rows, "record $source", "our raw copy is our own version, record $raw_record, converted from it");
     }
-    private function zenodo_record_by_id($record_id)
-    {   // (Dec 22, 2026) a published Zenodo record (the API's JSON as an array), or false. Cached: what we read (its files, and the
-        // "auto uploaded by" line that says whose version it is) doesn't change once it is published. Tried again as get_zenodo_info_using_conceptID().
-        $options = array('resource_id' => 'zenodo', 'expire_seconds' => false, 'timeout' => 180, 'download_attempts' => 1, 'download_wait_time' => 5000000,
-                         'user_agent' => 'EOL-Zenodo-connector/1.0', 'validation_regex' => '"conceptrecid"');
-        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10; $body = false;
-        for($try = 1; $try <= $tries; $try++) {
-            if($body = Functions::lookup_with_cache("https://zenodo.org/api/records/" . rawurlencode((string) $record_id), $options)) break;
-            if($try < $tries && $wait) sleep($wait * $try);
-        }
-        $rec = $body ? json_decode($body, true) : null;
-        return (is_array($rec) && isset($rec['id'])) ? $rec : false;
-    }
+    // (Dec 23, 2026) zenodo_record_by_id() moved to ZenodoTraitBankAPI (protected), so save_orig_input_files() uses it too
     function write_Occurrence_input_file_FROM_DwCA($occur_info) //not used atm
     {   //print_r($occur_info); exit("\nelix 1\n");
         /*Array(

@@ -32,6 +32,15 @@ php generate_csv_new_model.php _ '{"task": "compare_local_DH_to_zenodo", "file":
       Nothing is downloaded and nothing is changed: Zenodo's API gives each file's size and MD5 (asked fresh); ours are computed (a few seconds).
       Prints SAME or DIFFERENT (and how). "file": check another local file instead (absolute, or under the resources folder), e.g. a downloaded copy.
 
+php generate_csv_new_model.php _ '{"task": "save_orig_input_files"}'
+php generate_csv_new_model.php _ '{"task": "save_orig_input_files", "dry_run_YN": 1}'
+php generate_csv_new_model.php _ '{"task": "save_orig_input_files", "only": "23073097,23066982"}'
+    - (Dec 23, 2026) Each Data Managers' dataset keeps TB_files/<concept>_<name>/input_files_orig/, beside input_files/: the Data Managers'
+      original files of their latest version (input_files/ holds Zenodo's latest version, which is ours once we upload a processed version).
+      Byte for byte Zenodo's (MD5-checked; a .zip or .gz unzipped); TB_files/<concept_id>.orig_record_id names the record. Never deleted:
+      replaced only by a newer version of theirs. The convert (do_zenodo_stuff()) keeps it up to date on every run; this task does it for all
+      of them at once (or "only" some), without touching input_files/. Up to date ones are left as they are. "dry_run_YN": 1 = report only.
+
 php generate_csv_new_model.php _ '{"concept_id": "22776577", "redownload_zip_file_YN": 0, "task": "download_only", "what": "Main:Terms file"}'
 php generate_csv_new_model.php _ '{"concept_id": "22776838", "redownload_zip_file_YN": 0, "task": "download_only", "what": "Main:References"}'
 ======================================================================
@@ -82,6 +91,13 @@ if(@$param['task'] == 'compare_local_DH_to_zenodo') { // (Dec 22, 2026)
     $func->param = $param;
     if($func->compare_local_DH_to_zenodo() === false) { echo "\nERROR: the comparison couldn't be made (see above).\n"; exit(1); }
     exit("\nDone comparing our TraitBank Reference Hierarchy file with Zenodo's latest version.\n");
+}
+if(@$param['task'] == 'save_orig_input_files') { // (Dec 23, 2026)
+    $func = new ZenodoTraitBankAPI();
+    $func->param = $param;
+    $ret = $func->save_orig_input_files_all(@$param['only'] ?: '', !empty($param['dry_run_YN']));
+    if($ret === false || !empty($ret['failed'])) { echo "\nERROR: not every input_files_orig/ could be saved (see above).\n"; exit(1); }
+    exit("\nDone saving the Data Managers' original files (input_files_orig/).\n");
 }
 if(@$param['task'] == 'refresh_all_TraitBank_datasets') {
     $func = new ZenodoTraitBankAPI();

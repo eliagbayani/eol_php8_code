@@ -110,6 +110,8 @@ class ZenodoTraitBankAPI
         }
         else exit("\nERROR: Zenodo record has no archive URL and no files.\n");
         echo "\nInput files folder: $this->input_dir\n";
+        // (Dec 23, 2026) a Data Managers' dataset: its input_files_orig/ (their original files) is saved or refreshed when needed, see there
+        $this->save_orig_input_files($concept_id, $folder_name, $arr);
     }
     function get_zenodo_info_using_conceptID($conceptId, $expire_seconds = null)
     {   // $expire_seconds: null = use download_options, int = cache lifetime in seconds (0 = always re-fetch), false = cache never expires
@@ -183,6 +185,8 @@ class ZenodoTraitBankAPI
             'title'       => $rec['metadata']['title'] ?? '',
             'version'     => $rec['metadata']['version'] ?? null,
             'publication_date' => $rec['metadata']['publication_date'] ?? '', // (Dec 21, 2026) e.g. 2026-12-16, for messages
+            'description' => (string) ($rec['metadata']['description'] ?? ''),            // (Dec 23, 2026) for save_orig_input_files(): whose version
+            'keywords'    => array_values((array) ($rec['metadata']['keywords'] ?? array())), //   it is, and which group (traitbank_group())
             'archive_url' => $archiveUrl,
             'zip_files'   => $zipFiles,
             'files'       => $files);
@@ -192,6 +196,140 @@ class ZenodoTraitBankAPI
         // $expire_seconds: same as in get_zenodo_info_using_conceptID(); shares its cached API response
         if (!($arr = $this->get_zenodo_info_using_conceptID($conceptId, $expire_seconds))) return false;
         return $arr['title'];
+    }
+    protected function zenodo_record_by_id($record_id)
+    {   // (Dec 22, 2026) a published Zenodo record (the API's JSON as an array), or false. Cached: what we read (its files, and the
+        // "auto uploaded by" line that says whose version it is) doesn't change once it is published. Tried again as get_zenodo_info_using_conceptID().
+        // (Dec 23, 2026) moved here from GenerateTB_Files_Functions, so save_orig_input_files() uses it too
+        $options = array('resource_id' => 'zenodo', 'expire_seconds' => false, 'timeout' => 180, 'download_attempts' => 1, 'download_wait_time' => 5000000,
+                         'user_agent' => 'EOL-Zenodo-connector/1.0', 'validation_regex' => '"conceptrecid"');
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10; $body = false;
+        for($try = 1; $try <= $tries; $try++) {
+            if($body = Functions::lookup_with_cache("https://zenodo.org/api/records/" . rawurlencode((string) $record_id), $options)) break;
+            if($try < $tries && $wait) sleep($wait * $try);
+        }
+        $rec = $body ? json_decode($body, true) : null;
+        return (is_array($rec) && isset($rec['id'])) ? $rec : false;
+    }
+    function dm_original_record($arr)
+    {   /* (Dec 23, 2026) the Data Managers' record behind Zenodo's latest version ($arr from get_zenodo_info_using_conceptID()), or false:
+           the latest version itself, unless it is ours (version_is_ours()); then the record ours was converted from, from its description,
+           e.g. "Taxon.tsv and Traits.tsv converted from record: 24757470." (the last such line, as with the last "auto uploaded by" line). */
+        $id = (string) $arr['id'];
+        if (!self::version_is_ours((string) ($arr['description'] ?? ''), $id)) return $id;
+        $desc = html_entity_decode(strip_tags((string) $arr['description']), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (preg_match_all('/converted from record:\s*(\d+)/', $desc, $m)) return end($m[1]);
+        echo "WARNING: record $id is our own version, and its description doesn't say which record it was converted from\n";
+        return false;
+    }
+    function save_orig_input_files($concept_id, $folder_name, $arr, $dry_run = false)
+    {   /* (Dec 23, 2026) keeps TB_files/<folder>/input_files_orig/ beside input_files/: the Data Managers' original files of their latest version.
+           input_files/ holds Zenodo's latest version, which is ours once we upload a processed version; input_files_orig/ always holds theirs:
+           - the record: dm_original_record() (the latest version, or, when that is ours, the record ours was converted from);
+           - each file of that record, byte for byte Zenodo's (MD5-checked): copied from input_files/ when the same file is there, else downloaded;
+             a .zip or .gz is unzipped, as input_files/ gets it, e.g. Botany Literature's taxon.txt.zip -> taxon.txt;
+           - TB_files/<concept_id>.orig_record_id names that record. Same record and the files are there: nothing is done (no download).
+           Only the Data Managers' datasets in TB_files/ (traitbank_group() 'data_managers'): not Terms, Sources, the hierarchy, the
+           "TraitBank from DwCA" records, nor the legacy DwCAs (Legacy_DwCA_files/).
+           Never deleted: a new version of theirs replaces it only once all its files are in input_files_orig.tmp/. On any failure the old
+           one is kept, with a WARNING, and the next run tries again. Never exits, so the convert goes on.
+           Called by do_zenodo_stuff() (every download path), and for all 22 by save_orig_input_files_all().
+           Returns 'skipped', 'up to date', 'saved', 'would save' (dry run) or 'failed'. */
+        if (($this->zenodo_folder ?? 'TB_files') !== 'TB_files' || self::traitbank_group($concept_id, $arr['keywords'] ?? array()) !== 'data_managers') return 'skipped';
+        $dir   = $this->zenodo_local_dir();
+        $base  = $dir . $folder_name;
+        $orig  = "$base/input_files_orig";
+        $stamp = $dir . "$concept_id.orig_record_id";
+        $label = "[$folder_name/input_files_orig/]";
+        if (!($dm = $this->dm_original_record($arr))) { echo "WARNING: $label not saved or refreshed: cannot tell the Data Managers' record\n"; return 'failed'; }
+        $have = is_file($stamp) ? trim((string) file_get_contents($stamp)) : '';
+        if ($have === $dm && is_dir($orig) && (glob("$orig/*") ?: array())) {
+            echo "$label up to date: the Data Managers' record $dm\n";
+            return 'up to date';
+        }
+        // the record's files: from $arr when the latest version is theirs, else read from Zenodo
+        $files = array();
+        if ($dm === (string) $arr['id']) $files = (array) $arr['files'];
+        elseif ($rec = $this->zenodo_record_by_id($dm)) {
+            foreach ((array) @$rec['files'] as $f) {
+                if (!empty($f['key']) && !empty($f['links']['self'])) $files[] = array('key' => $f['key'], 'url' => $f['links']['self'], 'size' => $f['size'] ?? null, 'checksum' => $f['checksum'] ?? null);
+            }
+        }
+        if (!$files) { echo "WARNING: $label not saved or refreshed: cannot read the files of the Data Managers' record $dm from Zenodo\n"; return 'failed'; }
+        $why = $have !== '' ? "it had record $have" : (is_dir($orig) ? "it has no record stamp" : "not saved yet");
+        echo "$label saving the Data Managers' record $dm" . ($dm === (string) $arr['id'] ? '' : " (Zenodo's latest, record {$arr['id']}, is ours, converted from it)") . " - $why" . ($dry_run ? ' (dry run, nothing is written)' : '') . "\n";
+
+        $tmp  = "$base/input_files_orig.tmp";
+        $fail = function($msg) use ($tmp, $label) {
+            if (is_dir($tmp)) recursive_rmdir($tmp);
+            echo "WARNING: $label not saved or refreshed" . (is_dir(substr($tmp, 0, -4)) ? ", the old one is kept" : '') . ": $msg. The next run tries again.\n";
+            return 'failed';
+        };
+        if (!$dry_run) {
+            if (is_dir($tmp)) recursive_rmdir($tmp); // left by an interrupted run
+            if (!@mkdir($tmp, 0775, true)) return $fail("cannot make [$tmp]");
+        }
+        foreach ($files as $f) {
+            $key   = basename($f['key']); // basename(): never write outside the folder
+            $md5   = preg_match('/^md5:([0-9a-f]{32})$/i', (string) $f['checksum'], $mm) ? strtolower($mm[1]) : '';
+            $local = "$base/input_files/" . $key;
+            $copy  = $md5 !== '' && is_file($local) && md5_file($local) === $md5; // the same file (on the Mac, is_file() ignores case: the MD5 decides)
+            $plain = preg_match('/\.(zip|gz)$/i', $key) ? (self::ZIPPED_ZENODO_FILES[(string) $concept_id][$key] ?? preg_replace('/\.(zip|gz)$/i', '', $key)) : null;
+            $what  = "  [$key] " . number_format((float) $f['size']) . " bytes: " . ($copy ? "copied from input_files/" : "downloaded") . ($plain ? ", unzipped to [$plain]" : '');
+            if ($dry_run) { echo "$what\n"; continue; }
+            $dest = "$tmp/$key";
+            if ($copy) { if (!copy($local, $dest)) return $fail("cannot copy [$local]"); }
+            elseif (!$this->download_url_to_file($f['url'], $dest)) return $fail("cannot download [$key] of record $dm");
+            else $what .= " (compressed transfer: " . number_format((float) @$this->last_download['bytes_transferred']) . " bytes in " . @$this->last_download['seconds'] . " s)"; // curl --compressed, see download_url_to_file_once()
+            if ($md5 !== '' && md5_file($dest) !== $md5) return $fail("[$key] doesn't have Zenodo's MD5 ($md5)");
+            if ($plain) {
+                if (!self::decompress_file($dest, $plain, "$tmp/$plain", $key)) return $fail("cannot unzip [$key]");
+                unlink($dest);
+                chmod("$tmp/$plain", 0644);
+            }
+            else chmod($dest, 0644);
+            echo "$what" . ($md5 !== '' ? " (MD5 checked)" : " (Zenodo gives no MD5)") . "\n";
+        }
+        if ($dry_run) return 'would save';
+        // swap: the old folder goes only after the new one is complete
+        $old = "$base/input_files_orig.old";
+        if (is_dir($old)) recursive_rmdir($old);
+        if (is_dir($orig) && !rename($orig, $old)) return $fail("cannot move the old folder aside");
+        if (!rename($tmp, $orig)) { if (is_dir($old)) rename($old, $orig); return $fail("cannot rename [$tmp]"); }
+        if (is_dir($old)) recursive_rmdir($old);
+        if (@file_put_contents($stamp, $dm) === false) echo "WARNING: cannot write [$stamp]: the next run saves $label again\n";
+        echo "$label saved: the Data Managers' record $dm, " . count($files) . " file(s)\n";
+        return 'saved';
+    }
+    function save_orig_input_files_all($only = '', $dry_run = false)
+    {   /* (Dec 23, 2026) save_orig_input_files() for every Data Managers' dataset of the traitbank community (group 'data_managers' of
+           TB_files/TraitBank_datasets.csv, made fresh), or only those in $only (concept IDs, comma-separated). input_files/ is not touched.
+           php generate_csv_new_model.php _ '{"task": "save_orig_input_files"}'  [+ "only": "23073097,23066982"] [+ "dry_run_YN": 1]
+           Returns array(result => [labels]), or false. */
+        if (!($csv = $this->generate_Zenodo_TraitBank_datasets_inCSV())) { echo "ERROR: Cannot get the TraitBank datasets list from Zenodo\n"; return false; }
+        $only = array_filter(preg_split('/\s*,\s*/', trim(implode(',', (array) $only))), 'strlen');
+        $datasets = array();
+        $fh = fopen($csv, "r");
+        $fields = fgetcsv($fh, 0, ',', '"', '');
+        while (($row = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+            $rec = array_combine($fields, array_pad($row, count($fields), ''));
+            if (($rec['group'] ?? '') !== 'data_managers') continue;
+            if ($only && !in_array((string) $rec['concept_id'], $only, true)) continue;
+            $datasets[(string) $rec['concept_id']] = $rec['title'];
+        }
+        fclose($fh);
+        if ($missing = array_diff($only, array_keys($datasets))) { echo "ERROR: Not a Data Managers' dataset of the traitbank community: [" . implode("], [", $missing) . "]. Nothing was saved.\n"; return false; }
+        echo "\nData Managers' datasets: " . count($datasets) . ($dry_run ? " (dry run, nothing is written)" : '') . "\n";
+        $ret = array();
+        foreach ($datasets as $concept_id => $title) {
+            echo "\n--- [$concept_id $title] ---\n";
+            if (!($arr = $this->get_zenodo_info_using_conceptID($concept_id, 0))) { $ret['failed'][] = "$concept_id $title"; continue; } // fresh
+            $res = $this->save_orig_input_files($concept_id, $this->get_dataset_folder_name($concept_id, $arr['title']), $arr, $dry_run);
+            $ret[$res][] = "$concept_id $title";
+        }
+        echo "\nSummary of input_files_orig/:\n";
+        foreach ($ret as $res => $labels) echo "  $res: " . count($labels) . ($res === 'up to date' ? '' : "  [" . implode("], [", $labels) . "]") . "\n";
+        return $ret;
     }
     function zenodo_local_dir()
     {   // the folder where Zenodo downloads go: [CONTENT_RESOURCE_LOCAL_PATH]/TB_files/ by default.

@@ -333,7 +333,8 @@ if($action == 'processed') {
             $out .= "<p class='bad'><b>" . count($todo) . " dataset(s) need attention</b> (" . number_format($n_ok) . " up to date):</p>"
                   . "<table border='1' cellpadding='4' cellspacing='0' style='font-size:13px'><tr><th>Dataset</th><th>Status</th><th>Latest on Zenodo</th><th>Our files made from</th><th>Why</th></tr>";
             foreach($todo as $label => $x) {
-                $out .= "<tr><td>" . h($label) . "</td><td><b>" . h($x['status']) . "</b></td><td>" . h("record {$x['latest']}")
+                $out .= "<tr><td>" . h($label) . "</td><td><b>" . h($x['status']) . "</b></td><td>" // (Dec 23, 2026) the record, a link to it on Zenodo
+                      . "<a href='https://zenodo.org/records/" . rawurlencode((string) $x['latest']) . "' target='_blank'>" . h("record {$x['latest']}") . "</a>"
                       . "</td><td>" . h($x['stamp'] !== '' ? "record {$x['stamp']}" : '-') . ($x['processed_date'] ? "<br>" . h($x['processed_date']) : '') . "</td><td>" . h($x['why']) . "</td></tr>";
             }
             $out .= "</table>";

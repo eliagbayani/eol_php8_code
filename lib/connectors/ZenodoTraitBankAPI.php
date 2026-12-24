@@ -472,9 +472,12 @@ class ZenodoTraitBankAPI
     private function unzip_gz_data_files($dest_dir)
     {   /* (Dec 21, 2026) right after a download/extraction: each <name>.tsv.gz / <name>.txt.gz left in $dest_dir -> <name>.tsv|.txt, and the .gz
            is deleted. E.g. a dataset whose latest version is one we uploaded gzipped (Taxon.tsv.gz, Traits.tsv.gz, checksums.sha256, see
-           prepare_zenodo_upload_files()). When checksums.sha256 lists the file, the unzipped file must have that SHA-256.
+           prepare_zenodo_upload_files()). When checksums.sha256 lists the file, its SHA-256 is compared with the unzipped file.
+           (Dec 24, 2026) A different SHA-256 is a WARNING, not an error: the file is used. The .gz is known to be intact (each download is
+           checked: Zenodo's MD5, or a record zip's own check; and gzdecode() checks the gzip's CRC and size), so the list is out of date: e.g. the Data Managers
+           changed taxon.tsv in a new version and kept the checksums.sha256 of ours. Was: the file was deleted and the run stopped.
            The files of ZIPPED_ZENODO_FILES (Sources, Botany Literature) are done before, by unzip_zipped_zenodo_files().
-           Returns false if a file can't be unzipped or has the wrong SHA-256 (that file is deleted, its .gz kept), else true. */
+           Returns false if a file can't be unzipped (its .gz is kept), else true. */
         $sums = array();
         if (is_file($dest_dir . 'checksums.sha256')) {
             foreach (file($dest_dir . 'checksums.sha256', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
@@ -487,14 +490,12 @@ class ZenodoTraitBankAPI
             $name = $m[1];
             if (is_file($dest_dir . $name)) echo "NOTE: Zenodo's version has both [$gz] and [$name]: [$gz] is used\n";
             if (!self::extract_gz_file($dest_dir . $gz, $dest_dir . $name)) { echo "ERROR: Cannot unzip Zenodo's [$gz]\n"; $ok = false; continue; }
-            if (isset($sums[$name]) && hash_file('sha256', $dest_dir . $name) !== $sums[$name]) {
-                unlink($dest_dir . $name);
-                echo "ERROR: [$name], unzipped from Zenodo's [$gz], doesn't have the SHA-256 in checksums.sha256: deleted, [$gz] kept\n";
-                $ok = false; continue;
-            }
+            $stale = isset($sums[$name]) && hash_file('sha256', $dest_dir . $name) !== $sums[$name]; // (Dec 24, 2026) see the doc above
             chmod($dest_dir . $name, 0644);
             unlink($dest_dir . $gz);
-            echo "Zenodo's [$gz] unzipped to [$name]" . (isset($sums[$name]) ? " (SHA-256 checked with checksums.sha256)" : '') . "\n";
+            echo "Zenodo's [$gz] unzipped to [$name]" . (isset($sums[$name]) && !$stale ? " (SHA-256 checked with checksums.sha256)" : '') . "\n";
+            if ($stale) echo "WARNING: [$name] isn't the file listed in Zenodo's checksums.sha256 (another SHA-256): that list is out of date, e.g. the file was "
+                           . "changed after the list was made. [$name] is used: [$gz] is intact (its download and its gzip check both passed).\n";
         }
         return $ok;
     }

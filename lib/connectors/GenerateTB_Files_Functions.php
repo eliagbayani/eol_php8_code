@@ -409,12 +409,9 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
                 }
             }
 
-            // /* working OK but decided not to show old_taxonKey in trait.tsv
-            if($this->with_old_taxonKey_valuesYN) {
-                if(!in_array('old_taxonKey', $headers)) $headers[] = 'old_taxonKey';         //copied template
-                $headers = $this->insert_array($headers, 'old_taxonKey', 'taxonKey');
-            }
-            // */
+            // (Dec 26, 2026) removed: an old_taxonKey column added to the headers here, after taxonKey. It never reached trait.tsv (old_taxonKey
+            // is unset from every trait row below, before write_to_text()), and a trait file without taxonKey printed
+            // "[taxonKey] not found, [old_taxonKey] appended at the end" once per row (TRY plant traits: 514,739 lines, Jenkins build 31).
 
             /*Array(
                 [0] => measurementID

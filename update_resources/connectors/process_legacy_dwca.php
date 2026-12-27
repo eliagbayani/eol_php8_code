@@ -55,9 +55,12 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
 
 (Dec 21, 2026) upload a Data Managers' dataset's processed files (TB_files/[folder]/input_files/taxon.tsv, trait.tsv, and occurrence.tsv when there),
 made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET (concept ID = the folder's number, e.g. 23072529):
-php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}'               //a draft, for review
-php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "publish": 1}'  //publishes that draft (not uploaded again; cannot be undone)
-php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042, "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank"}'               //a draft, for review
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "publish": 1}'  //publishes that draft (not uploaded again; cannot be undone)
+php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "dry_run": 1}'  //makes and checks the files, changes nothing on Zenodo
+    - (Dec 27, 2026) "source_record", the version our files were made from (e.g. "source_record": 25298042), is optional. Left out, it is read from
+      TB_files/[concept].processed_record_id, which generate_TB_files.php writes at the end of each successful run: the job's step 8 then needs no
+      edit when the Data Managers publish a new version. Given, it must be that version too (check 1 below).
     - The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed at the bottom of
       its description "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> Katja or a Data Manager may publish a
       newer version (e.g. an improved taxon.tsv) -> its latest version isn't ours (ZenodoTraitBankAPI::version_is_ours(): the last "auto uploaded by"
@@ -68,7 +71,7 @@ php process_legacy_dwca.php _ '{"task": "upload_DMTraits_2Zenodo", "name": "Alga
       the run finishes it: local copy and stamps).
     - (Dec 21, 2026) Pre-upload check, before anything is made or uploaded (also in a dry run): has the latest version been processed? Printed
       OK / NO each; any NO stops the run with what to do:
-        1. "source_record" is Zenodo's latest version
+        1. "source_record" (given, or read from TB_files/[concept].processed_record_id) is Zenodo's latest version
         2. our raw copy is that version (TB_files/[concept].record_id)
         3. its files are there, with Zenodo's MD5s
         4. our processed files were made from it (TB_files/[concept].processed_record_id, written by generate_TB_files.php at the end of a successful run)

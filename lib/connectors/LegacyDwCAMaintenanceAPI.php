@@ -206,8 +206,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     function upload_DMTraits_2Zenodo()
     {   /* (Dec 21, 2026) uploads a Data Managers' dataset's processed files, TB_files/[folder]/input_files/taxon.tsv, trait.tsv (and occurrence.tsv
            when there), made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET on Zenodo, e.g.
-             {"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank", "source_record": 25298042}  -> a draft
+             {"task": "upload_DMTraits_2Zenodo", "name": "Algae", "folder": "23072529_Algae_TraitBank"}  -> a draft
              ... + "publish": 1 -> publishes the draft of the run before (not uploaded again), or uploads and publishes; + "dry_run": 1 -> changes nothing
+             (Dec 27, 2026) "source_record" (the version our files were made from, e.g. 25298042) is optional: left out, it is read from
+             TB_files/[concept].processed_record_id, the stamp of the job's last finished run, so the job's step 8 needs no edit per version.
            The loop (the Data Managers' plan): they publish a version -> we process it and publish the result as a new version, signed
            "-(auto uploaded by TraitBank Maintenance MM-DD-YYYY, record N)-" (N = that version) -> someone else publishes a newer version
            (e.g. Katja's improved taxon.tsv) -> the latest version isn't ours (version_is_ours()) -> we process that one -> ...
@@ -225,8 +227,14 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(!preg_match('/^(\d+)_[^\/\\\\]+_TraitBank$/', $folder, $fm) || strpos($folder, '..') !== false) exit("\nERROR: Missing or invalid \"folder\", e.g. \"folder\": \"23072529_Algae_TraitBank\" (in TB_files/).\n");
         $concept = $fm[1];
         if($name === '') exit("\nERROR: Missing \"name\": the dataset's title on Zenodo, e.g. \"name\": \"Algae\".\n");
-        if(!preg_match('/^\d+$/', $source)) exit("\nERROR: Missing or invalid \"source_record\": the version our files were made from, e.g. \"source_record\": 25298042.\n");
         $tb   = rtrim(CONTENT_RESOURCE_LOCAL_PATH, '/') . "/TB_files";
+        $source_given = $source !== '';
+        if(!$source_given) { // (Dec 27, 2026) optional: the version our processed files were made from, as stamped by the job's last finished run
+            $source = trim((string) @file_get_contents("$tb/$concept.processed_record_id"));
+            if(!preg_match('/^\d+$/', $source)) exit("\nERROR: No \"source_record\" given, and no version in [TB_files/$concept.processed_record_id] (written at the end of each successful run of the dataset's job in \"03 Generate TB Files\"). Run that job first. Nothing was uploaded.\n");
+            echo "\n\"source_record\" not given: record $source, the version our processed files were made from (TB_files/$concept.processed_record_id)\n";
+        }
+        if(!preg_match('/^\d+$/', $source)) exit("\nERROR: Invalid \"source_record\" [$source]: the version our files were made from, e.g. \"source_record\": 25298042 (or leave it out: it is then read from [TB_files/$concept.processed_record_id]).\n");
         $base = "$tb/$folder";
         $files = array(); // name on Zenodo => local path
         foreach(self::DM_FILES as $n) // missing or empty files: see dm_preupload_check(). (Dec 24, 2026) a folder processed before has Taxon.tsv, Traits.tsv, ...
@@ -261,7 +269,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             return array('ours' => true, 'record_id' => $latest['id']);
         }
         // (Dec 21, 2026) before anything is made or uploaded: has the latest version been processed? Every check is shown; any NO stops the run.
-        if(($err = $this->dm_preupload_check($concept, $title, $folder, $latest, $source, $files)) !== '') exit($err);
+        if(($err = $this->dm_preupload_check($concept, $title, $folder, $latest, $source, $files, $source_given)) !== '') exit($err);
 
         echo "\nFiles of [$folder]:\n";
         $work = "$base/zenodo_upload";
@@ -313,18 +321,19 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if(empty($ret['published'])) {
             file_put_contents($draft_file, $ret['draft_id'] . "\n");
             echo "\nDraft ID saved in [$draft_file]. Review it on Zenodo, then publish it with (nothing is uploaded again):\n"
-               . "php process_legacy_dwca.php _ '{\"task\": \"upload_DMTraits_2Zenodo\", \"name\": \"" . addslashes($title) . "\", \"folder\": \"$folder\", \"source_record\": $source, \"publish\": 1}'\n";
+               . "php process_legacy_dwca.php _ '{\"task\": \"upload_DMTraits_2Zenodo\", \"name\": \"" . addslashes($title) . "\", \"folder\": \"$folder\", \"publish\": 1}'\n";
             self::remove_work_folder($work);
             return $ret;
         }
         if($this->last_upload_status != 'error') self::remove_work_folder($work);
         return self::dm_after_publish($concept, $title, (string) $ret['record_id'], (string) $ret['draft_id']) + $ret;
     }
-    function dm_preupload_check($concept, $title, $folder, $latest, $source, $files)
+    function dm_preupload_check($concept, $title, $folder, $latest, $source, $files, $source_given = true)
     {   /* (Dec 21, 2026) run by upload_DMTraits_2Zenodo() before anything is made or uploaded: were our processed files of [$concept] made from
            Zenodo's latest version ($latest, from get_zenodo_info_using_conceptID()), by a finished run of the dataset's Jenkins job?
            Each check is printed OK or NO:
-             1. "source_record" ($source) is the latest version
+             1. "source_record" ($source) is the latest version ((Dec 27, 2026) not given: $source is read from [concept].processed_record_id,
+                so this is check 4 again, and no "use source_record" hint is given)
              2. our raw copy is the latest version (TB_files/[concept].record_id) ...
              3. ... and has its files: each one there, with Zenodo's MD5 (a file unzipped or renamed after the download: only there)
              4. our processed files were made from it (TB_files/[concept].processed_record_id, written at the end of each successful job run)
@@ -343,7 +352,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $stamp = is_file($stamp_file) ? trim(file_get_contents($stamp_file)) : '';
         $checks = array(); // array(OK?, what was checked, what to do if not OK)
         // 1. what to do is decided at the end (it depends on the others)
-        $checks[] = array((string) $source === $L, "\"source_record\" $source is the latest version" . ((string) $source === $L ? '' : " (the latest is record $L)"), '');
+        $checks[] = array((string) $source === $L, ($source_given ? "\"source_record\" $source" : "\"source_record\" (not given) $source, from [$concept.processed_record_id],")
+                          . " is the latest version" . ((string) $source === $L ? '' : " (the latest is record $L)"), '');
         // 2, 3
         $checks[] = array($raw === $L, "our raw copy is record " . ($raw !== '' ? $raw : "? (no [$concept.record_id])"), "Run $job: it downloads record $L first, then processes it.");
         $t_raw = 0;
@@ -388,9 +398,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $fail = array_values(array_filter(array_slice($checks, 1), fn($c) => !$c[0]));
         if(!$fail && $checks[0][0]) { echo "All checks passed: the latest version, record $L, is processed.\n"; return ''; }
         if($fail) return "\nERROR: our files are not processed from the latest version of [$concept] \"$title\", record $L. Nothing was made or uploaded.\n"
-                       . "What to do: " . $fail[0][2] . ((string) $source !== $L ? " Then use \"source_record\": $L (also in the job's step 8)." : '') . "\n";
+                       . "What to do: " . $fail[0][2] . ($source_given && (string) $source !== $L ? " Then use \"source_record\": $L (also in the job's step 8), or leave it out." : '') . "\n";
         return "\nERROR: \"source_record\" $source is not the latest version of [$concept] \"$title\". Nothing was made or uploaded.\n"
-             . "What to do: our files are processed from the latest version, record $L: run again with \"source_record\": $L (also in the job's step 8).\n";
+             . "What to do: our files are processed from the latest version, record $L: run again with \"source_record\": $L (also in the job's step 8), or leave it out.\n";
     }
     static function data_rows($path)
     {   // (Dec 21, 2026) the number of data rows of a TSV file: its lines after the header (a last line without a newline counts). 0 if unreadable.

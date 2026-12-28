@@ -175,6 +175,6 @@ function process_resource_url($dwca_file, $resource_id, $timestart)
     vernacularname, Taxon, Reference, SpeciesProfile, Distribution
     */
     $func->convert_archive($preferred_rowtypes);
-    Functions::finalize_dwca_resource($resource_id, false, false, $timestart);
+    Functions::finalize_dwca_resource($resource_id, false, true, $timestart); //true: delete the BF/ folder once BF.tar.gz is made (Dec 28, 2026)
 }
 ?>

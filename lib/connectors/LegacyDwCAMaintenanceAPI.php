@@ -1785,6 +1785,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     private function conv_source_citation($text)
     {   // (Dec 1, 2026) a citation from SOURCE_CITATIONS_FILE with its date filled in: "DD MMM YYYY" -> the run date, e.g. 1 Dec 2026; "MM/YYYY" -> month/year, e.g. 12/2026
         // (FishBase); any other "YYYY" -> the year, e.g. 2026. strtr() replaces the longest placeholder first, and never inside what it put in.
+        // (Dec 28, 2026) the rows now have fixed dates (the ones already in use), not placeholders: the access date belongs to the version of the data,
+        // not to the run, so a re-run of the same data gives the same citation and changes no master row. With a new version of a dataset's data,
+        // change its row's version and date, run the convert, then update the master in place ("replace_existing_YN": 1). Placeholders still work.
         $text = trim(preg_replace('/\s+/', ' ', $text)); // one line: no tabs or line breaks inside a field
         return strtr($text, array('DD MMM YYYY' => date('j M Y'), 'MM/YYYY' => date('m/Y'), 'YYYY' => date('Y')));
     }

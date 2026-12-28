@@ -707,6 +707,10 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_url_count = array('taxa' => 0, 'traits' => 0, 'not found' => array());
         // (Dec 18, 2026) TreatmentBank only: referenceID = the article's DOI (or TreatmentB_[md5]), from bibliographicCitation; see TREATMENTBANK_NAME
         $this->conv_tb = ($name === self::TREATMENTBANK_NAME);
+        // (Dec 28, 2026) bibliographicCitation left out of trait.tsv: TreatmentBank, and Brazilian Flora when source.tsv cites its sources
+        // (its row in SOURCE_CITATIONS_FILE); see BRAZILIAN_FLORA_NAME. Every other dataset keeps it: it's their only citation text.
+        $this->conv_no_bibcit = $this->conv_tb || ($name === self::BRAZILIAN_FLORA_NAME && $this->conv_source_citation !== '');
+        if($name === self::BRAZILIAN_FLORA_NAME && $this->conv_source_citation === '') echo "\nWARNING: " . self::SOURCE_CITATIONS_FILE . " has no row [$name]: bibliographicCitation is kept in trait.tsv (it would be the traits' only citation).\n";
         $this->conv_tb_refs = array();  // article referenceID => its citation (the first one seen)
         $this->conv_tb_srcs = array();  // Plazi treatment page => "Treatment for [scientificName] extracted from [bibliographicCitation]"
         $this->conv_tb_count = array('DOI:' => 0, 'link' => 0, 'hash' => 0, 'crossref' => 0, 'crossref hash' => 0, 'differ' => 0, 'no citation' => 0); // trait rows
@@ -1103,7 +1107,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $all = array_values(array_diff($all, array('contributor')));
         if($has_contributor && !in_array('referenceID', $all)) $all[] = 'referenceID';
         if($this->conv_tb && !in_array('referenceID', $all)) $all[] = 'referenceID'; // (Dec 18, 2026) TreatmentBank: the article
-        if($this->conv_tb) $all = array_values(array_diff($all, array('bibliographicCitation'))); // (Dec 18, 2026) TreatmentBank: not written; still read for referenceID and source.tsv
+        // (Dec 18, 2026) TreatmentBank: not written; still read for referenceID and source.tsv. (Dec 28, 2026) Brazilian Flora too: see BRAZILIAN_FLORA_NAME
+        $bibcit_left_out = $this->conv_no_bibcit && in_array('bibliographicCitation', $all);
+        if($this->conv_no_bibcit) $all = array_values(array_diff($all, array('bibliographicCitation')));
         $middle = array_values(array_diff($all, self::TRAITS_FIRST, self::TRAITS_LAST, self::TARGET_COLUMNS));
         if($assoc_meta) { // the target columns right after measurementType
             $pos = array_search('measurementType', $middle);
@@ -1162,6 +1168,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                        "Traits left out: occurrenceID not in the occurrence table: " . number_format($skip['no occurrence']) . "; taxonID not in the taxon table: " . number_format($skip['no taxon']),
                        "referenceID: ';' changed to '|' in " . number_format($this->conv_ref_changed) . " rows",
                        "trait.tsv columns: " . implode(", ", $head));
+        if($bibcit_left_out && !$this->conv_tb) $lines[] = "bibliographicCitation: left out of trait.tsv (Dec 28, 2026); source.tsv cites each trait's source instead, with row [{$this->conv_name}] of " . self::SOURCE_CITATIONS_FILE;
         if($assoc) {
             $lines[] = "Association rows (association.tab): read " . number_format($assoc['read']) . ", written " . number_format($assoc['written']) . ", not written " . number_format($assoc['not written'])
                      . ($assoc['not written'] ? " (every one with its reason: " . basename($assoc['file']) . ")" : '');
@@ -1556,10 +1563,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
          - no DOI: TreatmentB_[md5 of the citation] (the article probably has no DOI)
        source.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]"; then each article, cited
        [bibliographicCitation] (a DOI found with more than one citation text keeps the first; reported). bibliographicCitation is used for
-       these, then left out of trait.tsv (Dec 18, 2026): its text is in source.tsv (other datasets keep it: it's their only citation text).
+       these, then left out of trait.tsv (Dec 18, 2026): its text is in source.tsv (other datasets keep it: it's their only citation text;
+       (Dec 28, 2026) except Brazilian Flora: see BRAZILIAN_FLORA_NAME).
        A DOI found with more than one citation text is checked with CrossRef/DataCite first (cached), and so are an old-style DOI cut short and
        (Dec 18, 2026) a DOI the master sources.tsv has with another citation text: see conv_tb_check_shared_dois(). */
     const TREATMENTBANK_NAME = 'TreatmentBank'; // the convert's [name] (from TreatmentBank_TraitBank_1_0.tar.gz; output folder TreatmentBank_TraitBank)
+    /* (Dec 28, 2026) Brazilian Flora only: bibliographicCitation is left out of trait.tsv, as TreatmentBank's. Its text was the same on every
+       row (the dataset's citation, from the connector), and source.tsv now cites each trait's source (its reflora page) with GBIF's citation
+       for the dataset, from the row [Brazilian_Flora] of SOURCE_CITATIONS_FILE. The Data Managers (ContentImport #65): the references are
+       dropped; each source link is cited with the GBIF citation. Without that row, the column is kept (a WARNING says so). */
+    const BRAZILIAN_FLORA_NAME = 'Brazilian_Flora'; // the convert's [name] (from Brazilian_Flora_TraitBank_1_0.tar.gz; output folder Brazilian_Flora_TraitBank)
     private function conv_tb_finish_row(&$rec)
     {   // (Dec 18, 2026) a TreatmentBank trait row: its referenceID (the article, from bibliographicCitation), and its Plazi page's citation
         $cit = trim(preg_replace('/\s+/', ' ', (string) @$rec['bibliographicCitation']));

@@ -105,6 +105,10 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       (the DOI after "DOI:", else one in a link), or TreatmentB_[md5 of the citation] when it has no DOI; source stays the Plazi treatment page.
       source.tsv: each Plazi page, cited "Treatment for [scientificName] extracted from [bibliographicCitation]", and each article, cited
       [bibliographicCitation]. Then bibliographicCitation is left out of trait.tsv (its text is in source.tsv). See LegacyDwCAMaintenanceAPI::TREATMENTBANK_NAME.
+    - (Dec 28, 2026) Brazilian Flora only: bibliographicCitation is left out of trait.tsv too. Its text was the same on every row (the dataset's
+      citation), and source.tsv cites each trait's source (its reflora page) with the row [Brazilian_Flora] of legacy_dwca_source_citations.tsv,
+      GBIF's citation for the dataset (the Data Managers, ContentImport #65: the references are dropped). Without that row the column is kept,
+      with a WARNING. See LegacyDwCAMaintenanceAPI::BRAZILIAN_FLORA_NAME.
     - (Dec 19, 2026) Last step, every dataset: a column that is blank in every row is removed from taxon.tsv and trait.tsv (e.g. GloBI's sex,
       lifeStage, locality, ...), and listed in the convert report under "Columns removed: empty in every row". source.tsv keeps its 2 columns.
     - (Dec 1, 2026) new_to_be_added_to_master: the source.tsv rows not in the master sources.tsv (Table 1's "new, to be added to master"),

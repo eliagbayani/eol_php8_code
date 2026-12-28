@@ -19,11 +19,11 @@ $resource_id = @$params['resource_id']; //destination DWCA filename
 
 if($resource_id == 'Brazilian_Flora') { // 1st client: Brazilian Flora: https://opendata.eol.org/dataset/brazilian-flora/resource/04e94dff-d997-4e3f-946c-2c4bf5173256
     // /* 
-    // $dwca_file = 'https://editors.eol.org/eol_php_code/applications/content_server/resources/BF.tar.gz'; //normal operation (eol-archive)
-    $dwca_file = CONTENT_RESOURCE_LOCAL_PATH . 'BF.tar.gz'; //Dec 28, 2026: the BF.tar.gz made here by brazilian_flora.php, read from disk (no download, no cache)
     // $dwca_file = 'http://localhost/eol_php_code/applications/content_server/resources/BF.tar.gz'; //during dev PHP 5.6.
     // $dwca_file = 'http://host.docker.internal/eol_php_code/applications/content_server/resources/BF.tar.gz';  //during dev PHP 8.2. Works OK
     // $dwca_file = 'http://localhost/eol_php8_code/applications/content_server/resources/BF.tar.gz';            //during dev PHP 8.2. Works OK
+    // $dwca_file = 'https://editors.eol.org/eol_php_code/applications/content_server/resources/BF.tar.gz'; //normal operation (eol-archive)
+    $dwca_file = CONTENT_RESOURCE_LOCAL_PATH . 'BF.tar.gz'; //Dec 28, 2026: the BF.tar.gz made here by brazilian_flora.php, read from disk (no download, no cache)
     // */
 }
 else exit("Resource ID not defined.");

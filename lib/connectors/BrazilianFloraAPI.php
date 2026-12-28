@@ -520,6 +520,10 @@ class BrazilianFloraAPI
             $rec['http://eol.org/schema/reference/referenceID'] = $rec['http://purl.org/dc/terms/references'];
             unset($rec['http://purl.org/dc/terms/references']);
             // */
+
+            // /* new decision: 28Dec2026: no more referenceID: per https://github.com/traitbank/ContentImport/issues/65#issuecomment-8003299916
+            $rec['http://eol.org/schema/reference/referenceID'] = '';
+            // */
             //===========================================================================================================================================================
             $uris = array_keys($rec);
             $o = new \eol_schema\Taxon();

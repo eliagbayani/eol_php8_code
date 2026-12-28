@@ -51,6 +51,7 @@ Get the URL: https://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_bras
 Download: 
 wget -c "https://ipt.jbrj.gov.br/jbrj/archive.do?r=lista_especies_flora_brasil&v=393.434" -O lista_especies_flora_brasil.zip
 
+Conversation: /Volumes/Crucial_2TB/Desktop_Main/Clause_sessions/DwCA_connectors
 ========== */
 
 include_once(dirname(__FILE__) . "/../../config/environment.php");

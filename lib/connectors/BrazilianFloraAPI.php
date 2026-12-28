@@ -396,7 +396,7 @@ class BrazilianFloraAPI
             case "Aquática": return array('http://purl.obolibrary.org/obo/RO_0002303', 'http://purl.obolibrary.org/obo/ENVO_00002030');
             case "Hemiparasita": return array('http://eol.org/schema/terms/TrophicGuild', 'https://www.wikidata.org/entity/Q20739318');
             case "Saprófita": return array('http://eol.org/schema/terms/TrophicGuild', 'https://www.wikidata.org/entity/Q114750');
-            case "Simbionte (incluindo fungos liquenizados)": return array('http://eol.org/schema/terms/TrophicGuild', 'https://www.wikidata.org/entity/Q2374421');
+            case "Simbionte (incluindo fungos liquenizados)": return array('http://eol.org/schema/terms/TrophicGuild', 'http://eol.org/schema/terms/photosymbiotroph');
             case "Desconhecida": return false; //'DISCARD';
             case "Desconhecido": return false; //'DISCARD';
             case "Tronco em decomposição": return false; //'DISCARD';
@@ -412,18 +412,30 @@ class BrazilianFloraAPI
             case "Planta viva - raiz": return false; //'DISCARD';
             case "Corticícola": return false; //'DISCARD';
             case "Epixila": return false; //'DISCARD';
-            case "Saxícola": return false; //'DISCARD';
+            case "Saxícola": return array('http://eol.org/schema/terms/EcomorphologicalGuild','https://www.wikidata.org/entity/Q9254309');
+            case "Saxicolous": return false; //'DISCARD';
+            case "saxicolous": return false; //'DISCARD';
             case "Epífila": return false; //'DISCARD';
             case "Sub-aérea": return false; //'DISCARD';
             case "Edáfica": return false; //'DISCARD';
             case "Rocha": return false; //'DISCARD';
             case "Flabelado": return false; //'DISCARD';
             case "Talosa": return false; //'DISCARD';
+            // added 28Dec2026: https://github.com/traitbank/ContentImport/issues/65#issuecomment-8003180788
+            // habitat
+            case "Esterco ou Fezes": return array('http://eol.org/schema/terms/EcomorphologicalGuild', 'https://www.wikidata.org/entity/Q5168945');
+            case "Folhedo submerso": return false; //'DISCARD'; //Submerged leaf litter - DISCARD
+            case "Animal morto": return array('http://purl.obolibrary.org/obo/RO_0002303', 'https://www.wikidata.org/entity/Q202994'); //Dead animal (carrion)
+            case "Outro fungo": return array('http://purl.obolibrary.org/obo/RO_0002454','https://www.wikidata.org/entity/Q764'); //Another fungus (fungicolous)
+            // lifeForm
+            case "Micorrízico": return array('http://eol.org/schema/terms/TrophicGuild', 'http://eol.org/schema/terms/mycorrhizalSymbiont'); //Mycorrhizal
+            case "Liquenizado": return array('http://eol.org/schema/terms/growthHabit', 'http://eol.org/schema/terms/lichenous'); //Lichenized (lichen-forming)
+            case "Endofítico": return array('http://purl.obolibrary.org/obo/RO_0002454', 'http://eol.org/schema/terms/plant'); //Endophytic (lives inside plant tissue)
+            case "Entomógeno": return array('http://purl.obolibrary.org/obo/RO_0002454', 'https://www.wikidata.org/entity/Q1390'); //Entomogenous (grows on or in insects)
+            // -end-
             default:
                 if(!$term) {}
-                else {
-                    $this->debug['term no mapping yet'][$key][$term] = '';
-                }
+                else $this->debug['term no mapping yet'][$key][$term] = '';
         }
         return false;
     }

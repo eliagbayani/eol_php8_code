@@ -429,6 +429,7 @@ class BrazilianFloraAPI
             case "Folhedo submerso": return false; //'DISCARD'; //Submerged leaf litter - DISCARD
             case "Animal morto": return array('http://purl.obolibrary.org/obo/RO_0002303', 'https://www.wikidata.org/entity/Q202994'); //Dead animal (carrion)
             case "Outro fungo": return array('http://purl.obolibrary.org/obo/RO_0002454','https://www.wikidata.org/entity/Q764'); //Another fungus (fungicolous)
+            case "Outro": return false; //'DISCARD';
             // lifeForm
             case "Micorrízico": return array('http://eol.org/schema/terms/TrophicGuild', 'http://eol.org/schema/terms/mycorrhizalSymbiont'); //Mycorrhizal
             case "Liquenizado": return array('http://eol.org/schema/terms/growthHabit', 'http://eol.org/schema/terms/lichenous'); //Lichenized (lichen-forming)

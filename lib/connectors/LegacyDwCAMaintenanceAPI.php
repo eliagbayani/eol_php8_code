@@ -361,6 +361,23 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         echo "\nTransformed DwCA on Zenodo (step 6.1): \"{$m['title']}\" (concept ID $cid, $doi), linked as isDerivedFrom\n";
         return $doi;
     }
+    private function pre_record_source_id($pre_doi)
+    {   /* (Dec 29, 2026) step 8 without "source_concept_id" (and no legacy_dwca_zenodo.tsv row with one): the source DwCA's Zenodo ID, taken from
+           the step 6.1 record ($pre_doi, e.g. 10.5281/zenodo.25745290): its isDerivedFrom, e.g. 10.5281/zenodo.13321077 -> '13321077' (step 6.1
+           set it from its own "source_concept_id"). '' if it has none; false (says why) if the record can't be read or names more than one. */
+        if(!preg_match('~zenodo\.(\d+)$~i', $pre_doi, $mm) || !($m = $this->zenodo_record_metadata($mm[1]))) {
+            echo "\nERROR: Cannot read the step 6.1 record [$pre_doi] on Zenodo, for its source DwCA.\n"; return false;
+        }
+        $ids = array();
+        foreach($m['related_identifiers'] ?? array() as $r) {
+            $id = trim((string) ($r['identifier'] ?? ''));
+            if(($r['relation'] ?? '') === 'isDerivedFrom' && preg_match('~^(?:https?://(?:dx\.)?doi\.org/)?10\.5281/zenodo\.(\d+)$~i', $id, $x)) $ids[$x[1]] = 1;
+        }
+        $ids = array_map('strval', array_keys($ids));
+        if(count($ids) > 1) { echo "\nERROR: The step 6.1 record [$pre_doi] is derived from more than one Zenodo record (" . implode(', ', $ids) . "). Give \"source_concept_id\".\n"; return false; }
+        if($ids) echo "Source DwCA: from the step 6.1 record's isDerivedFrom (no \"source_concept_id\" given): {$ids[0]}\n";
+        return $ids ? $ids[0] : '';
+    }
     static function is_derived_from($doi)
     {   // (Dec 29, 2026) a related identifier: this record isDerivedFrom the dataset $doi (e.g. 10.5281/zenodo.13321077)
         return array('identifier' => $doi, 'relation' => 'isDerivedFrom', 'scheme' => 'doi', 'resource_type' => 'dataset');
@@ -739,7 +756,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
            (Dec 29, 2026) $opts, both optional (without them: step 8's record, as before):
              'pre_file' => e.g. Brazilian_Flora_TraitBank_1_0.tar.gz: step 6.1's record of that transformed DwCA instead (upload_pre_dwcaTraits_2Zenodo()):
                            title "[name] (DwCA for TraitBank)", keyword "DwCA for TraitBank", the eol_for_traitbank community, its own lines
-             'made_from_doi' => step 8: the step 6.1 record's concept DOI (pre_dwca_doi()): a second isDerivedFrom and made_from_line() */
+             'made_from_doi' => step 8: the step 6.1 record's concept DOI (pre_dwca_doi()): a second isDerivedFrom and made_from_line().
+                                (Dec 29, 2026) With neither "source_concept_id" nor one in the tsv row, the source DwCA is the one the step 6.1
+                                record is derived from (pre_record_source_id()), e.g. 13321077: the same record as with "source_concept_id". */
         $pre  = (string) ($opts['pre_file'] ?? '');
         $made = (string) ($opts['made_from_doi'] ?? '');
         $row = array();
@@ -750,6 +769,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             foreach($lines as $line) { $r = array_combine($head, array_pad(explode("\t", $line), count($head), '')); if(trim($r['name']) === $name) { $row = array_map('trim', $r); break; } }
         }
         $source = trim((string) @$this->param['source_concept_id']) ?: (string) @$row['source_concept_id'];
+        if($source === '' && $made !== '' && ($source = $this->pre_record_source_id($made)) === false) return false; // (Dec 29, 2026) step 8
         $src = false;
         if($source !== '') {
             if(!($src = $this->zenodo_record_metadata($source))) { echo "\nERROR: Cannot read the source record [$source] on Zenodo.\n"; return false; }
@@ -761,7 +781,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         elseif($src) $creators = $src['creators'];
         $license = trim((string) @$row['license']) ?: ($src ? $src['license'] : '');
         if(!$creators || $license === '') {
-            echo "\nERROR: No " . (!$creators ? "creators" : "license") . " for [$name]. Give \"source_concept_id\" (the source DwCA's Zenodo record), or add a row for [$name] to [$settings]: name, source_concept_id, creators, license.\n";
+            echo "\nERROR: No " . (!$creators ? "creators" : "license") . " for [$name]. Give \"source_concept_id\" (the source DwCA's Zenodo record), or add a row for [$name] to [$settings]: name, source_concept_id, creators, license"
+               . ($pre === '' && $made === '' ? "; or publish step 6.1 first and save its concept ID (step 8 then takes the source DwCA from that record)" : '') . ".\n";
             return false;
         }
         // (Dec 14, 2026) order: "About the source DwCA" (the source record's own description) first, then our lines, then (finish_zenodo_description())

@@ -1364,7 +1364,8 @@ class ZenodoTraitBankAPI
     function zenodo_record_metadata($concept_or_record_id)
     {   /* (Dec 14, 2026) creators, contributors (with their affiliations and ORCIDs), description, license, DOI and title of a Zenodo record's
            latest version (public API), e.g. the source DwCA's record, for a new record's metadata.
-           Returns array('creators' => [...], 'contributors' => [...], 'description', 'license' => 'cc-by-4.0', 'doi', 'conceptdoi', 'title', 'id'), or false. */
+           Returns array('creators' => [...], 'contributors' => [...], 'description', 'license' => 'cc-by-4.0', 'doi', 'conceptdoi', 'title', 'id',
+           'related_identifiers' => [...] (Dec 29, 2026; as Zenodo gives them, e.g. array('identifier' => '10.5281/zenodo.13321077', 'relation' => 'isDerivedFrom', ...))), or false. */
         $domain = $this->api['domain'] ?? 'https://zenodo.org';
         $options = array('resource_id' => 'zenodo', 'expire_seconds' => 0, 'timeout' => 180,
                          'download_attempts' => 3, 'download_wait_time' => 20000000, // 3 tries, 20 seconds apart: Zenodo sometimes answers 503 for a while
@@ -1389,7 +1390,8 @@ class ZenodoTraitBankAPI
         $license = is_array($m['license'] ?? null) ? (string) ($m['license']['id'] ?? '') : (string) ($m['license'] ?? '');
         return array('id' => $rec['id'] ?? null, 'title' => (string) ($m['title'] ?? ''), 'creators' => $creators, 'contributors' => $contributors,
                      'description' => (string) ($m['description'] ?? ''), 'license' => $license, 'keywords' => array_values((array) ($m['keywords'] ?? array())),
-                     'doi' => (string) ($rec['doi'] ?? ''), 'conceptdoi' => (string) ($rec['conceptdoi'] ?? ''));
+                     'doi' => (string) ($rec['doi'] ?? ''), 'conceptdoi' => (string) ($rec['conceptdoi'] ?? ''),
+                     'related_identifiers' => array_values(array_filter((array) ($m['related_identifiers'] ?? array()), 'is_array')));
     }
     function zenodo_draft_status($draft_id, $uploads, $options = array())
     {   /* (Dec 14, 2026) a new record's draft left by an earlier run (not published). Returns array('submitted' => bool, 'concept_id', 'record_id',

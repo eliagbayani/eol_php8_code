@@ -21,6 +21,10 @@ php process_legacy_dwca.php _ '{"task": "download_file_from_zenodo", "concept_id
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "concept_id": "13318109", "supplied_name": "AmphibiaWeb"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz"}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz"}'
+    - (Dec 30, 2026) taxon.tsv keeps only the taxa the traits need (the Data Managers, ContentImport #54): the taxa with traits (association
+      targets included), their whole ancestry path and accepted names, and the synonyms of every kept taxon. The report gives the counts.
+    - "keep_all_taxa": 1 keeps every taxon of the DwCA, as before (for a dataset the Data Managers want whole):
+php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz", "keep_all_taxa": 1}'
 
 (Dec 14, 2026) upload a converted legacy DwCA's taxon.tsv and trait.tsv (NOT source.tsv) to Zenodo, in the traitbank community:
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank"}'                //new record: a draft, for review

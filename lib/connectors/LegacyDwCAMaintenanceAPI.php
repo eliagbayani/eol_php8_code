@@ -878,6 +878,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         //   CONTENT_RESOURCE_LOCAL_PATH/13318109_AmphibiaWeb_TB_1_0.tar.gz -> TB_files_from_DwCA/13318109_AmphibiaWeb_TraitBank/input_files/taxon.tsv and trait.tsv
         // (Nov 28, 2026) "source" alone is enough: any legacy DwCA in CONTENT_RESOURCE_LOCAL_PATH, e.g. "FishBase_TraitBank_1_0.tar.gz"
         //   -> TB_files_from_DwCA/FishBase_TraitBank/. concept_id and supplied_name are only used to name the input, the output folder and the report.
+        // (Dec 30, 2026) taxon.tsv keeps only the taxa the traits need (the Data Managers, ContentImport #54, Dec 29): see conv_keep_trait_taxa().
+        //   "keep_all_taxa": 1 keeps every taxon of the DwCA, as before (for a dataset the Data Managers want whole).
         $both_ways = "Give either \"source\" (the DwCA's file name), e.g. \"source\": \"FishBase_TraitBank_1_0.tar.gz\", or \"concept_id\" + \"supplied_name\", e.g. \"concept_id\": \"13318109\", \"supplied_name\": \"AmphibiaWeb\" (for 13318109_AmphibiaWeb_TB_1_0.tar.gz).";
         $concept_id    = trim((string) @$this->param['concept_id']);
         $supplied_name = trim((string) @$this->param['supplied_name']);
@@ -909,6 +911,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $this->conv_columns = array();
         $this->conv_ref_used = array(); // referenceIDs used in trait.tsv (Nov 29, 2026: not taxon.tsv, which has no referenceID any more)
         $this->conv_src_used = array(); // (Nov 28, 2026) values (whole, and their "|"/";" parts) of the source columns of trait.tsv and taxon.tsv
+        $this->conv_trait_taxa = array(); // (Dec 30, 2026) taxonID => '': the taxa trait.tsv uses (taxonID and targetTaxonID)
         $this->conv_summary  = array(); // (Nov 28, 2026) source.tsv rows: identifier => array(type, in the master?) for the summary tables
         $this->conv_mof_src  = array(); // (Dec 1, 2026) the MoF's source values ("|" parts) => '': with a citation, each is a source.tsv row
         // (Dec 1, 2026) the citation for the MoF's source values: this dataset's row ([name]) in the git-tracked SOURCE_CITATIONS_FILE, its date filled in.
@@ -974,7 +977,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $children = $mof_meta ? self::conv_collect_child_metadata($mof_meta) : array();
         if($this->conv_tb && $mof_meta) self::conv_tb_check_shared_dois($mof_meta); // (Dec 18, 2026) TreatmentBank: a DOI with more than one citation text, checked first
         self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/trait.tsv", $taxa, $occ, $children, $assoc_meta);
-        $names = self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
+        // (Dec 30, 2026) after trait.tsv (which taxa it uses) and before source.tsv (only the kept taxa's sources count)
+        self::conv_keep_trait_taxa($this->conv_out_dir . "input_files/taxon.tsv", $this->conv_trait_taxa, !empty($this->param['keep_all_taxa']));
+        $names =self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
         self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/source.tsv", $names);
         self::conv_compare_contributors_with_master($names, $name);
         // (Dec 19, 2026) the last step, for every legacy DwCA: a column blank in every row is removed from taxon.tsv and trait.tsv
@@ -1030,6 +1035,86 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $this->conv_debug[$topic][$l] = '';
             }
         }
+    }
+    private function conv_keep_trait_taxa($file, $used, $keep_all = false)
+    {   /* (Dec 30, 2026) taxon.tsv keeps only the taxa the traits need, as the Data Managers decided for every legacy dataset
+           (ContentImport #54, Jen and Katja, Dec 29, 2026):
+             1. the taxa trait.tsv uses ($used, taxonID => '': its taxonID and, in association rows, targetTaxonID);
+             2. their whole ancestry path (parentNameUsageID, followed to the top) and, for a synonym, its accepted name (acceptedNameUsageID)
+                with that name's path;
+             3. the synonyms of every kept taxon (rows whose acceptedNameUsageID is a kept taxon), with their parents.
+           Every other taxon is left out (e.g. TreatmentBank: 630,705 of its 727,403 taxa had no traits). A taxon file without these 2 link
+           columns keeps just the taxa with traits: each row carries its own ancestry (higherClassification, kingdom ... genus).
+           A link to a taxonID not in taxon.tsv can't be followed: counted, and each one listed in the report.
+           Each kept taxon's source goes to conv_collect_source() (was in conv_write_taxon()), so a left-out taxon's source makes no source.tsv row.
+           $keep_all ("keep_all_taxa": 1): every taxon is kept, as before. Two streamed passes; the file is rewritten only if a taxon is left out.
+           Returns the number of taxa kept. */
+        if(!($fh = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
+        $ix = array_flip(explode("\t", rtrim((string) fgets($fh), "\r\n")));
+        $ti = $ix['taxonID']; $si = $ix['source'] ?? null;
+        $pi = $ix['parentNameUsageID'] ?? null; $ai = $ix['acceptedNameUsageID'] ?? null;
+        $all = array(); $par = array(); $acc = array(); // pass 1: every taxonID, and its links (blank and self links left out)
+        while(($line = fgets($fh)) !== false) {
+            $r = explode("\t", rtrim($line, "\r\n"));
+            if(count($r) == 1 && $r[0] === '') continue;
+            $id = $r[$ti]; $all[$id] = '';
+            if($pi !== null && ($to = trim((string) @$r[$pi])) !== '' && $to !== $id) $par[$id] = $to;
+            if($ai !== null && ($to = trim((string) @$r[$ai])) !== '' && $to !== $id) $acc[$id] = $to;
+        }
+        fclose($fh);
+        $total = count($all);
+        $keep = array(); $dangling = array(); // dangling: the taxonID linked to => a taxonID that links to it
+        if($keep_all) $keep = $all;
+        else {
+            $close = function($seed) use (&$keep, &$dangling, $all, $par, $acc) { // adds $seed and everything its links lead to (cycles are safe)
+                $stack = array();
+                foreach($seed as $id => $x) if(isset($all[$id]) && !isset($keep[$id])) { $keep[$id] = ''; $stack[] = $id; }
+                while($stack) {
+                    $id = array_pop($stack);
+                    foreach(array($par[$id] ?? '', $acc[$id] ?? '') as $to) {
+                        if($to === '' || isset($keep[$to])) continue;
+                        if(!isset($all[$to])) { if(!isset($dangling[$to])) $dangling[$to] = $id; continue; }
+                        $keep[$to] = ''; $stack[] = $to;
+                    }
+                }
+            };
+            $close($used);                      // 1 and 2
+            $n_traits = count(array_intersect_key($used, $all)); $n_path = count($keep);
+            $syn = array();
+            foreach($acc as $id => $to) if(isset($keep[$to]) && !isset($keep[$id])) $syn[$id] = '';
+            $close($syn);                       // 3
+        }
+        $left_out = $total - count($keep);
+        // pass 2: the kept rows, unchanged; their sources collected
+        $part = "$file.part"; $out = null;
+        if(!($in = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
+        if($left_out && !($out = fopen($part, 'w'))) self::conv_exit("Cannot write [$part].");
+        $head = fgets($in); if($out) fwrite($out, $head);
+        while(($line = fgets($in)) !== false) {
+            $r = explode("\t", rtrim($line, "\r\n"));
+            if(count($r) == 1 && $r[0] === '') continue;
+            if(!isset($keep[$r[$ti]])) continue;
+            if($si !== null) self::conv_collect_source((string) @$r[$si]);
+            if($out) fwrite($out, $line);
+        }
+        fclose($in);
+        if($out) {
+            fclose($out);
+            if(!rename($part, $file)) { @unlink($part); self::conv_exit("Cannot replace [$file] with its copy without the taxa left out."); }
+        }
+        $nf = fn($x) => number_format($x);
+        if($keep_all) $msg = "taxon.tsv: kept all " . $nf($total) . " taxa (\"keep_all_taxa\": 1)";
+        else $msg = "taxon.tsv: kept " . $nf(count($keep)) . " of " . $nf($total) . " taxa (the Data Managers, ContentImport #54, Dec 29, 2026): with traits " . $nf($n_traits)
+                  . " (association targets included); their ancestry and accepted names " . $nf($n_path - $n_traits) . "; synonyms of kept taxa (and their parents) "
+                  . $nf(count($keep) - $n_path) . "; left out " . $nf($left_out)
+                  . ($pi === null && $ai === null ? " (no parentNameUsageID or acceptedNameUsageID: each row carries its own ancestry)" : '');
+        echo "\n$msg\n"; $this->conv_debug['Counts'][$msg] = '';
+        if($dangling) {
+            $l = "taxon.tsv: links to taxa not in taxon.tsv (parentNameUsageID or acceptedNameUsageID), not followed: " . $nf(count($dangling));
+            echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
+            foreach($dangling as $to => $from) $this->conv_debug["taxon.tsv: links to taxa not in taxon.tsv, not followed"]["$to (e.g. from taxonID $from)"] = '';
+        }
+        return count($keep);
     }
     private function conv_drop_empty_columns($file, $label)
     {   /* (Dec 19, 2026) the convert's last step, for every legacy DwCA: a column with no value (blank, or only spaces) in any row is removed
@@ -1193,7 +1278,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                 $taxon_ref_rows++;
                 foreach(explode('|', self::conv_reference_ids($rec['referenceID'])) as $id) if($id !== '') $taxon_ref_ids[$id] = '';
             }
-            self::conv_collect_source((string) @$rec['source']);
+            // (Dec 30, 2026) its source is collected (conv_collect_source()) by conv_keep_trait_taxa(), only if the taxon is kept
             $out = array();
             foreach($order as $c) $out[] = @$rec[$c];
             fwrite($f, implode("\t", $out) . "\n");
@@ -1362,6 +1447,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $written++;
         }
         $assoc = $assoc_meta ? self::conv_write_association_rows($f, $assoc_meta, $taxa, $occ, $head, $taxa_with_traits) : null;
+        $this->conv_trait_taxa = $taxa_with_traits + ($assoc ? $assoc['targets'] : array()); // (Dec 30, 2026) every taxon trait.tsv uses: for conv_keep_trait_taxa()
         if(!$assoc_meta) @unlink(self::conv_assoc_not_written_file()); // a same-day rerun: no stale report
         if(!$assoc_meta) Functions::prepend_report_header(self::conv_assoc_not_written_file(), array(), self::ASSOC_NOT_WRITTEN_COLUMNS); // (Dec 14, 2026) nothing to report: no file, older ones deleted
         fclose($f);
@@ -1490,6 +1576,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         Functions::prepend_report_header($ret['file'], array(), self::ASSOC_NOT_WRITTEN_COLUMNS);
         arsort($ret['reasons']);
         $ret['target taxa'] = count($targets);
+        $ret['targets'] = $targets; // (Dec 30, 2026) taxonID => '': conv_keep_trait_taxa() keeps them in taxon.tsv
         return $ret;
     }
     private function conv_assoc_not_written_file()

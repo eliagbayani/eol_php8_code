@@ -52,6 +52,32 @@ php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "Fi
       unchanged / CHANGED / new, and if nothing changed, nothing is gzipped or uploaded.
     - New version ("concept_id"): files of the latest version that aren't in this upload are removed (e.g. Taxon.tsv.gz and Traits.tsv.gz, now taxon.tsv.gz and trait.tsv.gz);
       nothing is uploaded if Zenodo already has these exact files.
+    - (Dec 29, 2026) Linked to the step 6.1 record (below) once that one is published: its concept ID is read from
+      TB_files_from_DwCA/[folder].pre_zenodo_concept_id, and the record gets a second related identifier (isDerivedFrom its concept DOI) and the
+      line "Made from the transformed DwCA: https://doi.org/...". A new version ("concept_id") gets them too when it doesn't have them yet.
+
+(Dec 29, 2026) Step 6.1: upload a legacy job's transformed DwCA, the .tar.gz that step 6 makes (higherClassification, eolIDs, analyze_MoF; what
+step 7 converts), to Zenodo, in the community eol_for_traitbank (https://zenodo.org/communities/eol_for_traitbank/):
+php process_legacy_dwca.php _ '{"task": "upload_pre_dwcaTraits_2Zenodo", "name": "Brazilian Flora", "source_file": "Brazilian_Flora_TraitBank_1_0.tar.gz",
+                                "source_concept_id": "13321077"}'               //new record: a draft, for review
+php process_legacy_dwca.php _ '{"task": "upload_pre_dwcaTraits_2Zenodo", "name": "Brazilian Flora", "source_file": "Brazilian_Flora_TraitBank_1_0.tar.gz",
+                                "source_concept_id": "13321077", "publish": 1}' //publishes that draft (cannot be undone)
+php process_legacy_dwca.php _ '{"task": "upload_pre_dwcaTraits_2Zenodo", "concept_id": "xxx", "source_file": "Brazilian_Flora_TraitBank_1_0.tar.gz"}'  //new version [+ "publish": 1]
+    + "dry_run": 1 -> checks only, changes nothing on Zenodo
+    - Works like step 8 (upload_dwcaTraits_2Zenodo) and uses its code. "source_file": the file name only, in CONTENT_RESOURCE_LOCAL_PATH, named
+      as for step 7's "source" ([name].tar.gz, [name]_TraitBank_1_0.tar.gz or [name]_TB_1_0.tar.gz).
+    - Uploaded as is, under its own name: it is compressed already, so it isn't gzipped again and has no checksums.sha256.
+      Checks: 1. before uploading, "gzip -t" passes and the archive lists a meta.xml (a whole DwCA); 2. and 3. Zenodo's MD5s, as step 8.
+    - New record ("name"): title "[name] (DwCA for TraitBank)", keyword "DwCA for TraitBank", in the eol_for_traitbank community. Creators,
+      license, contributors and "About the source DwCA" from the source DwCA's Zenodo record ("source_concept_id", or the [name] row of
+      files/legacy_dwca_zenodo.tsv), with isDerivedFrom its DOI, as step 8.
+    - The community reviews all submissions, so "publish": 1 SUBMITS the draft; it is published when a curator (its owner) accepts it on Zenodo.
+      A later run notices that, and saves the concept ID.
+    - Saved beside step 8's files, under the folder name steps 7 and 8 use: TB_files_from_DwCA/[folder].pre_zenodo_draft_id, then
+      TB_files_from_DwCA/[folder].pre_zenodo_concept_id, e.g. Brazilian_Flora_TraitBank_1_0.tar.gz -> Brazilian_Flora_TraitBank.pre_zenodo_concept_id.
+      "name" is refused once there is a concept ID, or when the community already has "[name] (DwCA for TraitBank)" (use "concept_id").
+    - New version ("concept_id"): only of a record with the keyword "DwCA for TraitBank", never the source DwCA's own record (e.g. 13321077).
+      The latest version's other files are removed from it; nothing is uploaded if Zenodo already has this exact file.
 
 (Dec 21, 2026) upload a Data Managers' dataset's processed files (TB_files/[folder]/input_files/taxon.tsv, trait.tsv, and occurrence.tsv when there),
 made by its job in "03 Generate TB Files", as a NEW VERSION OF THAT SAME DATASET (concept ID = the folder's number, e.g. 23072529):

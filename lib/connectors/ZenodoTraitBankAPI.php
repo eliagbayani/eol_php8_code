@@ -1050,6 +1050,9 @@ class ZenodoTraitBankAPI
             'description_filter' => (Dec 16, 2026) a function (string => string) applied to the description copied from the previous
                           version, before the 'tool' line, e.g. to add a line it doesn't have yet. Without it the description is kept as copied.
             'sign_record' => (Dec 21, 2026) true: the 'tool' line also names the new version, "..., record [its number])-" (see version_is_ours())
+            'add_related_identifiers' => (Dec 29, 2026) related identifiers (each array('identifier', 'relation', 'scheme', 'resource_type')) added
+                          to the metadata copied from the previous version, each only if it isn't there yet (same identifier and relation),
+                          e.g. step 8's link to the step 6.1 record (LegacyDwCAMaintenanceAPI). Without it the related identifiers are kept as copied.
             'token'    => Zenodo token; default the ZENODO_TOKEN constant. Sent only in the Authorization header.
             'domain'   => default $this->api['domain'] or https://zenodo.org; e.g. https://sandbox.zenodo.org (needs a sandbox token)
             'dry_run'  => true: only checks (the file, the token, the latest version, the same-file rule, 'remove_files') and says what
@@ -1111,6 +1114,7 @@ class ZenodoTraitBankAPI
             foreach ($uploads as $name => $path) echo "  - " . (in_array($name, $keys) ? "replace [$name] with" : "add [$name]:") . " [$path] (" . number_format(filesize($path)) . " bytes, md5 {$md5s[$name]})\n";
             echo "  - set publication_date " . gmdate("Y-m-d") . " and the Dates entry \"updated\" " . gmdate("Y-m-d") . (isset($options['version']) ? ", version " . $options['version'] : '') . "\n";
             if (!empty($options['description_filter'])) echo "  - update the description with 'description_filter' (if it needs it)\n";
+            foreach ((array) ($options['add_related_identifiers'] ?? array()) as $r) echo "  - add the related identifier " . ($r['relation'] ?? '') . " " . ($r['identifier'] ?? '') . " (if it isn't there yet)\n"; // (Dec 29, 2026)
             if (!empty($options['tool'])) echo "  - add at the bottom of the description: " . strip_tags(self::auto_upload_line((string) $options['tool'])) . (!empty($options['sign_record']) ? " (with \", record [the new version's number]\" before \")-\")" : '') . "\n";
             echo "  - " . ($publish ? "PUBLISH it (cannot be undone)" : "stop at the draft, for review on Zenodo (not published)") . "\n";
             $this->last_upload_status = 'dry_run';
@@ -1207,6 +1211,16 @@ class ZenodoTraitBankAPI
         $metadata['dates'] = $dates;
         if (isset($options['version'])) $metadata['version'] = $no_updated['version'] = (string) $options['version'];
         if (!empty($options['description_filter'])) $metadata['description'] = $no_updated['description'] = (string) call_user_func($options['description_filter'], (string) ($metadata['description'] ?? ''));
+        if (!empty($options['add_related_identifiers'])) { // (Dec 29, 2026) each one only if it isn't there yet (DOIs compared without "https://doi.org/", case ignored)
+            $norm = fn($id) => strtolower(preg_replace('~^https?://(dx\.)?doi\.org/~i', '', trim((string) $id)));
+            $rel = array_values((array) ($metadata['related_identifiers'] ?? array()));
+            foreach ((array) $options['add_related_identifiers'] as $r) {
+                $there = false;
+                foreach ($rel as $x) if ($norm($x['identifier'] ?? '') === $norm($r['identifier'] ?? '') && strcasecmp((string) ($x['relation'] ?? ''), (string) ($r['relation'] ?? '')) === 0) $there = true;
+                if (!$there) { $rel[] = $r; echo "Related identifier added: " . ($r['relation'] ?? '') . " " . ($r['identifier'] ?? '') . "\n"; }
+            }
+            $metadata['related_identifiers'] = $no_updated['related_identifiers'] = $rel;
+        }
         // (Dec 21, 2026) 'sign_record' => true: the line also names this new version (its draft ID is its record ID once published), see version_is_ours()
         $sign = !empty($options['sign_record']) ? $draft_id : null;
         if (!empty($options['tool'])) $metadata['description'] = $no_updated['description'] = self::add_auto_upload_line((string) ($metadata['description'] ?? ''), (string) $options['tool'], $sign);

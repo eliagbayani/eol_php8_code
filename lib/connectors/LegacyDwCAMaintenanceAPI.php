@@ -191,7 +191,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $new_opts = array('community' => $c['community'], 'message' => $c['message']);
 
         if($draft_id !== '' && !$dry_run) { // an earlier run left the new record as a draft
-            if(!($st = $this->zenodo_draft_status($draft_id, $uploads))) {
+            $st = $this->zenodo_draft_status($draft_id, $uploads);
+            if($st === null) exit("\nERROR: Cannot check the draft $draft_id of an earlier run on Zenodo now (see above). Nothing was changed: the draft is kept in [$draft_file]. Run again later.\n"); // (Dec 30, 2026) never a second draft because Zenodo didn't answer
+            if(!$st) {
                 echo "The draft $draft_id of an earlier run is gone from Zenodo: a new draft is made.\n"; @unlink($draft_file);
             }
             elseif($st['submitted']) { // published on Zenodo by hand
@@ -483,6 +485,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         }
         elseif($draft_id !== '') { // a draft from an earlier run (e.g. the run without "publish")
             $st = $this->zenodo_draft_status($draft_id, $uploads);
+            if($st === null) exit("\nERROR: Cannot check the draft $draft_id of an earlier run on Zenodo now (see above). Nothing was changed: the draft is kept in [$draft_file]. Run again later.\n"); // (Dec 30, 2026)
             if(!$st) { echo "The draft $draft_id of an earlier run is gone from Zenodo: a new one is made.\n"; @unlink($draft_file); }
             elseif($st['submitted']) { // published on Zenodo by hand
                 @unlink($draft_file);

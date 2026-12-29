@@ -1395,11 +1395,24 @@ class ZenodoTraitBankAPI
     }
     function zenodo_draft_status($draft_id, $uploads, $options = array())
     {   /* (Dec 14, 2026) a new record's draft left by an earlier run (not published). Returns array('submitted' => bool, 'concept_id', 'record_id',
-           'url', 'same' => its files are exactly $uploads (name => local path, by MD5)), or false if it is gone (deleted on Zenodo). */
+           'url', 'same' => its files are exactly $uploads (name => local path, by MD5)), or false if it is gone (deleted on Zenodo).
+           (Dec 30, 2026) false only when Zenodo says so (HTTP 404 or 410). Any other failure returns null: the draft may still be there, so the
+           caller must not make a new one (a stray draft; with "publish", a second record). No answer (HTTP 0), a 5xx or a 429 is tried again,
+           up to ZENODO_LOOKUP_TRIES times, waiting 1x, 2x, 3x $zenodo_wait_seconds in between (as download_url_to_file()); another answer
+           (e.g. Zenodo's 403 page) is not. Was: false for any failure, so a moment without Zenodo made a new draft. */
         $token  = $options['token'] ?? (defined('ZENODO_TOKEN') ? ZENODO_TOKEN : '');
         $domain = $this->api['domain'] ?? 'https://zenodo.org';
-        [$code, $d] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions/$draft_id", $token);
-        if ($code != 200 || empty($d['id'])) return false;
+        $tries = self::ZENODO_LOOKUP_TRIES; $wait = $this->zenodo_wait_seconds ?? 10;
+        for ($try = 1; ; $try++) {
+            [$code, $d] = $this->zenodo_api_request('GET', "$domain/api/deposit/depositions/$draft_id", $token);
+            if ($code == 404 || $code == 410) return false; // gone: deleted on Zenodo
+            if ($code == 200 && !empty($d['id'])) break;
+            $again = ($code == 0 || $code >= 500 || $code == 429) && $try < $tries;
+            echo "Cannot read the draft $draft_id on Zenodo (HTTP $code: " . $this->zenodo_error_message($d) . ")"
+               . ($again ? ", asking again in " . ($wait * $try) . " s (try $try of $tries)...\n" : ".\n");
+            if (!$again) return null;
+            if ($wait) sleep($wait * $try);
+        }
         $have = array(); foreach ($d['files'] ?? array() as $f) $have[$f['filename'] ?? ''] = strtolower(preg_replace('/^md5:/i', '', (string) ($f['checksum'] ?? '')));
         $want = array(); foreach ($uploads as $name => $path) $want[$name] = md5_file($path);
         ksort($have); ksort($want);

@@ -545,7 +545,14 @@ class GenerateCSV_NewModel extends ZenodoTraitBankAPI
     }
     private function prepare_Parent_Term_and_Synonym_Of_Edges_and_TermNodecsv()
     {
-        $eol_terms = $this->get_records_from_input_file("22776578_Term");
+        /* (Dec 30, 2026) our local Terms copy, the one the Terms Maintenance tool keeps up to date (Zenodo's latest, or the Google Sheet applied locally):
+           TB_files/22776577_Terms/input_files/terms_1.0.tsv. Was the old folder 22776578_Term (terms_0.9.tsv), which no longer exists. */
+        $terms_concept = array_search('Terms', self::SPECIAL_DATASETS); // 22776577
+        $terms_file = $this->get_generic_file_path($terms_concept, 'terms');
+        if(!$terms_file || !is_file($terms_file)) { echo "\nERROR: Cannot find our local Terms file (TB_files/{$terms_concept}_Terms/input_files/terms_1.0.tsv). Term nodes and PARENT_TERM/SYNONYM_OF edges need it.\n"; exit(1); }
+        echo "\nTerms file for Term nodes, PARENT_TERM and SYNONYM_OF: [$terms_file]\n";
+        $eol_terms = $this->get_records_from_input_file(basename(dirname(dirname($terms_file))), basename($terms_file));
+        if(!$eol_terms) { echo "\nERROR: Cannot read the Terms file [$terms_file], or it has no terms.\n"; exit(1); }
         /*Array(
             [0] => Array(
                     x[uri] => http://purl.obolibrary.org/obo/RO_0002180

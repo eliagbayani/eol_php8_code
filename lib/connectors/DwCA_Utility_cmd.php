@@ -146,7 +146,7 @@ class DwCA_Utility_cmd
 
     public static function can_compute_higherClassification($single_rec, $what = 'gen_hC_using_pID')
     {
-        if($what == 'gen_hC_using_pID') {
+        if(in_array($what, array('gen_hC_using_pID', 'gen_hC_using_pID_and_ancestry'))) { // (Dec 31, 2026) the merge needs the parent links too
             if(!isset($single_rec["tID"])) return false;
             if(!isset($single_rec["sN"])) return false;
             if(!isset($single_rec["pID"])) return false;

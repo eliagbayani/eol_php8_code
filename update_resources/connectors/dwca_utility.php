@@ -13,6 +13,13 @@ $ php dwca_utility.php _       '{"resource_id": "Brazilian_Flora_ancestry", "tas
 php dwca_utility.php _         '{"resource_id": "23067562_Bioc_and_Natu_Prod", "task": "gen_hC_using_ancestry", "resource_type": "TB_dwca"}'
 php dwca_utility.php _         '{"resource_id": "23073330_Botany_Lite", "task": "gen_hC_using_ancestry", "resource_type": "TB_dwca", "todo_with_hC": "overwrite hC with ancestry if available"}'
 
+(Dec 31, 2026) "gen_hC_using_pID_and_ancestry": higherClassification merged from the parentNameUsageID chain AND the kingdom..genus columns,
+placed by Katja's rank sequence (ContentImport #54, comments 8229691755, 8230870319). For legacy DwCAs whose columns and parent links complement
+each other; leaves out WoRMS's root Biota, subgenera and placeholders ("NA", "incertae sedis"). See DwCA_Utility::get_higherClassification_merged().
+php dwca_utility.php _         '{"resource_id": "Brazilian_Flora", "task": "gen_hC_using_pID_and_ancestry", "resource_type": "legacy_dwca"}'
+php dwca_utility.php _         '{"resource_id": "WoRMS",           "task": "gen_hC_using_pID_and_ancestry", "resource_type": "legacy_dwca"}'
+Their step 7 (process_legacy_dwca.php convert_dwca_to_new_input_files) then takes "ancestry_in_hC": 1.
+
 "todo_with_hC" (optional; a TB_dwca whose taxon.tab already has higherClassification otherwise stops, with no -with-hC file):
     "compute hC only if it is blank"            - computes hC only where higherClassification is blank; the others are kept.
     "overwrite hC with ancestry if available"   - (Nov 30, 2026) the hC from the ancestry columns (kingdom ... genus) replaces the existing one;
@@ -55,13 +62,13 @@ else { // the rest goes here
     else exit("\nProgram will terminate. Invalid resource_id [$resource_id].\n\n");
     */
 }
-if(in_array($task, array('gen_hC_using_pID', 'gen_hC_using_ancestry'))) $resource_id .= "-with-hC";
+if(in_array($task, array('gen_hC_using_pID', 'gen_hC_using_ancestry', 'gen_hC_using_pID_and_ancestry'))) $resource_id .= "-with-hC";
 //===========================================================================================new - end
 echo "\n[$resource_id] [$dwca_file] [".$task."]\n";
 
 // /* //main operation
 $func = new DwCA_Utility($resource_id, $dwca_file, $params);
-if(in_array($task, array('gen_hC_using_pID', 'gen_hC_using_ancestry'))) {
+if(in_array($task, array('gen_hC_using_pID', 'gen_hC_using_ancestry', 'gen_hC_using_pID_and_ancestry'))) {
 
     if($resource_type == 'legacy_dwca') { //18Nov2026 per Jen: https://github.com/EOL/ContentImport/issues/54#issue-6377390153
         $excluded_rowtypes = array();

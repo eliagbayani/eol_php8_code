@@ -25,6 +25,12 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "sour
       targets included), their whole ancestry path and accepted names, and the synonyms of every kept taxon. The report gives the counts.
     - "keep_all_taxa": 1 keeps every taxon of the DwCA, as before (for a dataset the Data Managers want whole):
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz", "keep_all_taxa": 1}'
+    - (Dec 31, 2026) "ancestry_in_hC": 1 (Brazilian Flora, WoRMS; Katja, ContentImport #54, Dec 30): the ancestry is in higherClassification only.
+      No ancestor rows (kept: the taxa with traits, their accepted names, and the synonyms of every kept taxon), and taxon.tsv has no
+      parentNameUsageID, kingdom, phylum, class, order, family or genus column. Their step 1 must be task gen_hC_using_pID_and_ancestry
+      (dwca_utility.php), which builds higherClassification from the parent chain and those columns:
+php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "Brazilian_Flora_TraitBank_1_0.tar.gz", "ancestry_in_hC": 1}'
+php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "WoRMS_TraitBank_1_0.tar.gz", "ancestry_in_hC": 1}'
 
 (Dec 14, 2026) upload a converted legacy DwCA's taxon.tsv and trait.tsv (NOT source.tsv) to Zenodo, in the traitbank community:
 php process_legacy_dwca.php _ '{"task": "upload_dwcaTraits_2Zenodo", "name": "FishBase", "folder": "FishBase_TraitBank"}'                //new record: a draft, for review

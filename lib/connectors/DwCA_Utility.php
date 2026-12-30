@@ -11,6 +11,14 @@ class DwCA_Utility
 {
     // (Dec 2, 2026) for params['resource'] 'add_canonical_Katja' (run_gnparser_dwca.php) these are written by DwCA_RunGNParser, not carried over here
     const GNPARSER_OWN_ROWTYPES = array("http://eol.org/schema/reference/reference", "http://rs.gbif.org/terms/1.0/reference", "http://eol.org/schema/media/document");
+    // (Dec 31, 2026) task 'gen_hC_using_pID_and_ancestry': the rank order of higherClassification, from Katja (ContentImport #54, comment 8230870319).
+    // Used to place the kingdom..genus column names that aren't on a taxon's parentNameUsageID chain. See get_higherClassification_merged().
+    const HC_RANK_SEQUENCE = array('kingdom', 'subkingdom', 'infrakingdom', 'division', 'phylum', 'subphylum', 'subdivision', 'infraphylum', 'parvphylum',
+        'megaclass', 'superclass', 'class', 'subclass', 'infraclass', 'subterclass', 'superorder', 'order', 'suborder', 'infraorder', 'parvorder',
+        'superfamily', 'epifamily', 'family', 'subfamily', 'supertribe', 'tribe', 'subtribe', 'infratribe', 'genus', 'subgenus', 'species',
+        'infraspecific name', 'subspecies', 'variety', 'form', 'subvariety', 'subform');
+    const HC_COLUMN_RANKS = array('aK' => 'kingdom', 'aP' => 'phylum', 'aC' => 'class', 'aO' => 'order', 'aF' => 'family', 'aG' => 'genus'); // the ancestry columns (shortened)
+    const HC_ROOT_NAMES_LEFT_OUT = array('Biota'); // only as a chain's top (no parent): WoRMS's root, whose taxonRank is 'kingdom'; Brazilian Flora's genus Biota Endl. stays
     function __construct($folder = NULL, $dwca_file = NULL, $params = array())
     {
         if($folder) {
@@ -799,7 +807,7 @@ class DwCA_Utility
 
         if(DwCA_Utility_cmd::can_compute_higherClassification($records[0], $task) || $resource_type == 'TB_dwca') {
             echo "\n1 of 3*\n";
-            if($task == 'gen_hC_using_pID') self::build_id_name_array($records);
+            if(in_array($task, array('gen_hC_using_pID', 'gen_hC_using_pID_and_ancestry'))) self::build_id_name_array($records);
             echo "\n2 of 3*\n";  $records = self::generate_higherClassification_field($records, $this->source_of_hc); //2nd param is either "gen_hC_using_pID" or "gen_hC_using_ancestry"
             /*
             Array
@@ -1310,6 +1318,7 @@ class DwCA_Utility
             $taxon_id = (string) $rec["tID"];
             $this->id_name[$taxon_id]['sN'] = (string) $rec["sN"];
             $this->id_name[$taxon_id]['pID'] = (string) $rec["pID"];
+            if($this->source_of_hc == 'gen_hC_using_pID_and_ancestry') $this->id_name[$taxon_id]['tR'] = strtolower(trim((string) @$rec["tR"])); // (Dec 31, 2026) for get_higherClassification_merged()
         }
     }
     private function generate_higherClassification_field($records, $source_of_hc = "gen_hC_using_pID")
@@ -1371,7 +1380,89 @@ class DwCA_Utility
                 else $records[$i]["hC"] = $higherClassification; //assign value to main $records -> UNCOMMENT in real operation
             } //end foreach()
         }
+        elseif($source_of_hc == 'gen_hC_using_pID_and_ancestry') { // (Dec 31, 2026) Brazilian Flora, WoRMS: see get_higherClassification_merged()
+            $this->hc_merge_stats = array();
+            $i = -1; $total = count($records);
+            foreach($records as $rec) { $i++;
+                if(($i % 10000) == 0) echo "\n".number_format($i). " of $total";
+                $records[$i]["hC"] = self::get_higherClassification_merged($rec);
+            }
+            echo "\n\nhigherClassification from the parent chain and the kingdom..genus columns (ContentImport #54, Katja, Dec 30, 2026):";
+            foreach($this->hc_merge_stats as $k => $n) echo "\n  $k: " . number_format($n);
+            echo "\n";
+        }
         return $records;
+    }
+    private function get_higherClassification_merged($rec)
+    {   /* (Dec 31, 2026) task 'gen_hC_using_pID_and_ancestry', for datasets whose kingdom..genus columns and parentNameUsageID chains complement
+           each other (Brazilian Flora, WoRMS). Katja (ContentImport #54, comments 8227147717, 8229691755, 8230870319): merge the two.
+           1. The chain: the taxon's parents (parentNameUsageID, followed up; cycle-safe; it stops at a parent not in the file), top first, each
+              as its canonical name (hc_canonical()) and its taxonRank. Left out: the chain's top if named in HC_ROOT_NAMES_LEFT_OUT (WoRMS's root Biota), subgenera (their
+              canonical name is the genus again), placeholders (see hc_placeholder()) and blank names.
+           2. The kingdom..genus columns: each name not already on the chain is added at its place in HC_RANK_SEQUENCE: right after the chain's
+              last name whose rank is at or above it, else at the top. Names without a rank in the sequence (e.g. WoRMS's Osteichthyes) keep
+              their place on the chain. A value with a non-letter is compared and written as its canonical name (Brazilian Flora's hybrid genus
+              "×Butyagrus" is "Butyagrus" on the chain). Left out: blanks, placeholders, the taxon's own name, and a column whose rank the chain already has
+              under another name (the chain wins, Katja's general rule; e.g. WoRMS's Dolichodasys: family Redudasyidae, not Cephalodasyidae).
+           A taxon without a parent link gets the column names only. Returns e.g. 'Plantae|Tracheophyta|Liliopsida|Poales|Poaceae|Bambusoideae|Merostachys|'. */
+        static $pos = null; if($pos === null) $pos = array_flip(self::HC_RANK_SEQUENCE);
+        $st = &$this->hc_merge_stats;
+        // 1. the chain
+        $chain = array(); $seen = array((string) $rec['tID'] => ''); $p = trim((string) @$rec['pID']);
+        while($p !== '' && isset($this->id_name[$p]) && !isset($seen[$p])) {
+            $seen[$p] = '';
+            $node = &$this->id_name[$p];
+            if(!isset($node['cN'])) $node['cN'] = self::hc_canonical($node['sN'], (string) @$node['tR']);
+            $name = $node['cN']; $rank = (string) @$node['tR'];
+            $is_top = ($up = trim((string) $node['pID'])) === '' || $up === $p || !isset($this->id_name[$up]);
+            if($is_top && in_array($name, self::HC_ROOT_NAMES_LEFT_OUT))            @$st['chain: left out, its top ' . $name]++; // not Brazilian Flora's genus Biota Endl.
+            elseif($rank == 'subgenus')                                              @$st['chain: left out, subgenus']++;
+            elseif(self::hc_placeholder($name) || self::hc_placeholder($node['sN'])) @$st['chain: left out, placeholder (NA, incertae sedis)']++;
+            elseif($name !== '') $chain[] = array($name, $rank);
+            $p = trim((string) $node['pID']);
+            unset($node);
+        }
+        $chain = array_reverse($chain); // top first
+        if(count($seen) == 1) @$st['taxa without a parent link (column names only)']++;
+        else @$st[$chain ? 'taxa with a parent chain' : 'taxa whose parents were all left out (column names only)']++;
+        // 2. the column names
+        if($own = trim((string) @$rec['cN'])) {}
+        else $own = self::hc_canonical((string) @$rec['sN'], strtolower(trim((string) @$rec['tR'])));
+        $names = array(); $ranks = array();
+        foreach($chain as $c) { $names[$c[0]] = ''; if($c[1] !== '') $ranks[$c[1]] = ''; }
+        $added = 0;
+        foreach(self::HC_COLUMN_RANKS as $field => $rank) {
+            $v = trim((string) @$rec[$field]);
+            if($v === '') continue;
+            if(self::hc_placeholder($v)) { @$st['columns: left out, placeholder (NA, incertae sedis)']++; continue; }
+            if(preg_match('/[^\p{L}-]/u', $v)) $v = self::hc_canonical($v, $rank); // e.g. Brazilian Flora's hybrid genus "×Butyagrus" -> "Butyagrus", as on the chain
+            if($v === '' || $v == $own || isset($names[$v])) continue;
+            if(isset($ranks[$rank])) { @$st["columns: left out, the chain has another $rank (the chain wins)"]++; continue; }
+            $at = 0; // right after the last name ranked at or above it
+            foreach($chain as $k => $c) if(isset($pos[$c[1]]) && $pos[$c[1]] <= $pos[$rank]) $at = $k + 1;
+            array_splice($chain, $at, 0, array(array($v, $rank)));
+            $names[$v] = ''; $ranks[$rank] = ''; $added++;
+        }
+        if($added) { @$st['taxa with column names added to the chain']++; @$st['column names added to the chain']+= $added; }
+        $out = array_values(array_unique(array_map(fn($c) => $c[0], $chain)));
+        if(!$out) { @$st['taxa with an empty higherClassification']++; return ''; }
+        return implode('|', $out) . '|';
+    }
+    private static function hc_canonical($name, $rank)
+    {   /* (Dec 31, 2026) the canonical name, after HTML tags and entities are removed: 643 WoRMS names have them, e.g.
+           "Aristeidae Wood-Mason <i>in</i> Wood-Mason & Alcock, 1891" -> "Aristeidae" (Functions::canonical_form() alone gives "Aristeidae <i>in</i>").
+           A name ranked genus or above, or whose rank isn't below genus in HC_RANK_SEQUENCE (blank, or e.g. WoRMS's Osteichthyes), is one word: only the
+           first word is kept. Functions::canonical_form() can take a non-ASCII author for a second word: "Affinetrina Łuczkowska, 1972" -> "Affinetrina uczkowska". */
+        static $pos = null; if($pos === null) $pos = array_flip(self::HC_RANK_SEQUENCE);
+        $name = trim(html_entity_decode(strip_tags((string) $name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $can = trim((string) Functions::canonical_form($name));
+        if(!isset($pos[$rank]) || $pos[$rank] <= $pos['genus']) $can = explode(' ', $can)[0];
+        return $can;
+    }
+    private static function hc_placeholder($name)
+    {   // (Dec 31, 2026) not a taxon name: "NA" (Brazilian Flora's empty columns) or any "incertae sedis" (e.g. WoRMS's "Caenogastropoda incertae sedis")
+        $name = trim((string) $name);
+        return strtoupper($name) === 'NA' || stripos($name, 'incertae sedis') !== false;
     }
     private function get_higherClassification_ancestry($rec)
     {

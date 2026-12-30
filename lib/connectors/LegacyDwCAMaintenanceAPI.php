@@ -873,6 +873,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     // its citation (Nov 28, 2026: the master sources.tsv is not changed here, only compared). Any other contributor ID is left out (not carried forward), e.g. a made-up EOL URI or a hash. There is no contributor column any more.
     const MADE_UP_EOL_URI = '~^https?://(?:www\.)?eol\.org/schema/terms/~i'; // e.g. http://eol.org/schema/terms/Amphibiaweb_Zheng_Oong
     const HASH_ID         = '~^[0-9a-f]{32}(?:_[A-Za-z0-9_]+)?$~i';           // e.g. 2db8f17d140d381babcb4976cb0a2e8e or ..._21_ENV (md5)
+    // (Dec 31, 2026) "ancestry_in_hC": 1: the columns step 7 leaves out of taxon.tsv (the ancestry is in higherClassification; Katja, ContentImport #54, Dec 30, 2026)
+    const ANCESTRY_IN_HC_COLUMNS_OUT = array('parentNameUsageID', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus');
     function convert_dwca_to_new_input_files()
     {   // e.g. concept_id 13318109, supplied_name AmphibiaWeb -- or the same as "source": "13318109_AmphibiaWeb_TB_1_0.tar.gz":
         //   CONTENT_RESOURCE_LOCAL_PATH/13318109_AmphibiaWeb_TB_1_0.tar.gz -> TB_files_from_DwCA/13318109_AmphibiaWeb_TraitBank/input_files/taxon.tsv and trait.tsv
@@ -880,6 +882,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         //   -> TB_files_from_DwCA/FishBase_TraitBank/. concept_id and supplied_name are only used to name the input, the output folder and the report.
         // (Dec 30, 2026) taxon.tsv keeps only the taxa the traits need (the Data Managers, ContentImport #54, Dec 29): see conv_keep_trait_taxa().
         //   "keep_all_taxa": 1 keeps every taxon of the DwCA, as before (for a dataset the Data Managers want whole).
+        // (Dec 31, 2026) "ancestry_in_hC": 1 (Brazilian Flora, WoRMS): the ancestry is in higherClassification only (Katja, ContentImport #54, Dec 30, 2026):
+        //   no ancestor rows, and no parentNameUsageID or kingdom ... genus columns. Their step 1 is task gen_hC_using_pID_and_ancestry (dwca_utility.php).
         $both_ways = "Give either \"source\" (the DwCA's file name), e.g. \"source\": \"FishBase_TraitBank_1_0.tar.gz\", or \"concept_id\" + \"supplied_name\", e.g. \"concept_id\": \"13318109\", \"supplied_name\": \"AmphibiaWeb\" (for 13318109_AmphibiaWeb_TB_1_0.tar.gz).";
         $concept_id    = trim((string) @$this->param['concept_id']);
         $supplied_name = trim((string) @$this->param['supplied_name']);
@@ -978,7 +982,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($this->conv_tb && $mof_meta) self::conv_tb_check_shared_dois($mof_meta); // (Dec 18, 2026) TreatmentBank: a DOI with more than one citation text, checked first
         self::conv_write_traits($mof_meta, $this->conv_out_dir . "input_files/trait.tsv", $taxa, $occ, $children, $assoc_meta);
         // (Dec 30, 2026) after trait.tsv (which taxa it uses) and before source.tsv (only the kept taxa's sources count)
-        self::conv_keep_trait_taxa($this->conv_out_dir . "input_files/taxon.tsv", $this->conv_trait_taxa, !empty($this->param['keep_all_taxa']));
+        self::conv_keep_trait_taxa($this->conv_out_dir . "input_files/taxon.tsv", $this->conv_trait_taxa, !empty($this->param['keep_all_taxa']), !empty($this->param['ancestry_in_hC']));
         $names =self::conv_contributor_names(@$tables['http://eol.org/schema/agent/agent'][0]); // kept contributor ID => name
         self::conv_write_references($ref_meta, $this->conv_out_dir . "input_files/source.tsv", $names);
         self::conv_compare_contributors_with_master($names, $name);
@@ -1036,7 +1040,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             }
         }
     }
-    private function conv_keep_trait_taxa($file, $used, $keep_all = false)
+    private function conv_keep_trait_taxa($file, $used, $keep_all = false, $ancestry_in_hc = false)
     {   /* (Dec 30, 2026) taxon.tsv keeps only the taxa the traits need, as the Data Managers decided for every legacy dataset
            (ContentImport #54, Jen and Katja, Dec 29, 2026):
              1. the taxa trait.tsv uses ($used, taxonID => '': its taxonID and, in association rows, targetTaxonID);
@@ -1048,6 +1052,14 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
            A link to a taxonID not in taxon.tsv can't be followed: counted, and each one listed in the report.
            Each kept taxon's source goes to conv_collect_source() (was in conv_write_taxon()), so a left-out taxon's source makes no source.tsv row.
            $keep_all ("keep_all_taxa": 1): every taxon is kept, as before. Two streamed passes; the file is rewritten only if a taxon is left out.
+           (Dec 31, 2026) $ancestry_in_hc ("ancestry_in_hC": 1; Katja, ContentImport #54, Dec 30, 2026, for Brazilian Flora and WoRMS: 1a, 2b, 3 no):
+           the ancestry is in higherClassification only. Their step 1 (task gen_hC_using_pID_and_ancestry) built it from the parentNameUsageID chain
+           and the kingdom ... genus columns, so here:
+             - parentNameUsageID isn't followed: kept are 1. the taxa with traits, their accepted names (acceptedNameUsageID, followed up), and
+               3. the synonyms of every kept taxon. No ancestor rows;
+             - the kept rows (and the header) are written without parentNameUsageID, kingdom, phylum, class, order, family and genus
+               (ANCESTRY_IN_HC_COLUMNS_OUT). With $keep_all every row is kept, and these columns are still removed;
+             - kept taxa with a blank higherClassification are counted (a warning) and listed in the report.
            Returns the number of taxa kept. */
         if(!($fh = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
         $ix = array_flip(explode("\t", rtrim((string) fgets($fh), "\r\n")));
@@ -1066,6 +1078,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $keep = array(); $dangling = array(); // dangling: the taxonID linked to => a taxonID that links to it
         if($keep_all) $keep = $all;
         else {
+            if($ancestry_in_hc) $par = array(); // (Dec 31, 2026) no ancestor rows: the ancestry is in higherClassification
             $close = function($seed) use (&$keep, &$dangling, $all, $par, $acc) { // adds $seed and everything its links lead to (cycles are safe)
                 $stack = array();
                 foreach($seed as $id => $x) if(isset($all[$id]) && !isset($keep[$id])) { $keep[$id] = ''; $stack[] = $id; }
@@ -1085,32 +1098,49 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $close($syn);                       // 3
         }
         $left_out = $total - count($keep);
-        // pass 2: the kept rows, unchanged; their sources collected
+        // pass 2: the kept rows, unchanged (with $ancestry_in_hc: without the columns in ANCESTRY_IN_HC_COLUMNS_OUT); their sources collected
+        $drop = array(); $hi = $ix['higherClassification'] ?? null; $blank_hc = array();
+        if($ancestry_in_hc) foreach(self::ANCESTRY_IN_HC_COLUMNS_OUT as $c) if(isset($ix[$c])) $drop[$ix[$c]] = $c;
         $part = "$file.part"; $out = null;
         if(!($in = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
-        if($left_out && !($out = fopen($part, 'w'))) self::conv_exit("Cannot write [$part].");
-        $head = fgets($in); if($out) fwrite($out, $head);
+        if(($left_out || $drop) && !($out = fopen($part, 'w'))) self::conv_exit("Cannot write [$part].");
+        $head = fgets($in);
+        if($out) fwrite($out, $drop ? implode("\t", array_diff_key(explode("\t", rtrim($head, "\r\n")), $drop)) . "\n" : $head);
         while(($line = fgets($in)) !== false) {
             $r = explode("\t", rtrim($line, "\r\n"));
             if(count($r) == 1 && $r[0] === '') continue;
             if(!isset($keep[$r[$ti]])) continue;
             if($si !== null) self::conv_collect_source((string) @$r[$si]);
-            if($out) fwrite($out, $line);
+            if($ancestry_in_hc && $hi !== null && trim((string) @$r[$hi]) === '') $blank_hc[$r[$ti]] = (string) @$r[$ix['scientificName'] ?? $ti];
+            if($out) fwrite($out, $drop ? implode("\t", array_diff_key($r, $drop)) . "\n" : $line);
         }
         fclose($in);
         if($out) {
             fclose($out);
-            if(!rename($part, $file)) { @unlink($part); self::conv_exit("Cannot replace [$file] with its copy without the taxa left out."); }
+            if(!rename($part, $file)) { @unlink($part); self::conv_exit("Cannot replace [$file] with its copy without the taxa (or columns) left out."); }
         }
         $nf = fn($x) => number_format($x);
         if($keep_all) $msg = "taxon.tsv: kept all " . $nf($total) . " taxa (\"keep_all_taxa\": 1)";
+        elseif($ancestry_in_hc) $msg = "taxon.tsv: kept " . $nf(count($keep)) . " of " . $nf($total) . " taxa (ancestry in higherClassification, \"ancestry_in_hC\": 1; Katja, ContentImport #54, Dec 30, 2026): with traits "
+                  . $nf($n_traits) . " (association targets included); their accepted names " . $nf($n_path - $n_traits) . "; synonyms of kept taxa " . $nf(count($keep) - $n_path)
+                  . "; left out " . $nf($left_out) . " (no ancestor rows)";
         else $msg = "taxon.tsv: kept " . $nf(count($keep)) . " of " . $nf($total) . " taxa (the Data Managers, ContentImport #54, Dec 29, 2026): with traits " . $nf($n_traits)
                   . " (association targets included); their ancestry and accepted names " . $nf($n_path - $n_traits) . "; synonyms of kept taxa (and their parents) "
                   . $nf(count($keep) - $n_path) . "; left out " . $nf($left_out)
                   . ($pi === null && $ai === null ? " (no parentNameUsageID or acceptedNameUsageID: each row carries its own ancestry)" : '');
         echo "\n$msg\n"; $this->conv_debug['Counts'][$msg] = '';
+        if($ancestry_in_hc) {
+            $l = "taxon.tsv: columns removed (\"ancestry_in_hC\": 1, the ancestry is in higherClassification): " . ($drop ? implode(', ', $drop) : 'none (the file has none of ' . implode(', ', self::ANCESTRY_IN_HC_COLUMNS_OUT) . ')');
+            echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
+            if($hi === null) { $l = "WARNING: taxon.tsv has no higherClassification column, but \"ancestry_in_hC\": 1 was given: the kept taxa have no ancestry."; echo "$l\n"; $this->conv_debug['Counts'][$l] = ''; }
+            elseif($blank_hc) {
+                $l = "WARNING: kept taxa with a blank higherClassification (e.g. a kingdom): " . $nf(count($blank_hc));
+                echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
+                foreach($blank_hc as $id => $sn) $this->conv_debug["taxon.tsv: kept taxa with a blank higherClassification"]["$id\t$sn"] = '';
+            }
+        }
         if($dangling) {
-            $l = "taxon.tsv: links to taxa not in taxon.tsv (parentNameUsageID or acceptedNameUsageID), not followed: " . $nf(count($dangling));
+            $l = "taxon.tsv: links to taxa not in taxon.tsv (" . ($ancestry_in_hc ? "acceptedNameUsageID" : "parentNameUsageID or acceptedNameUsageID") . "), not followed: " . $nf(count($dangling));
             echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
             foreach($dangling as $to => $from) $this->conv_debug["taxon.tsv: links to taxa not in taxon.tsv, not followed"]["$to (e.g. from taxonID $from)"] = '';
         }

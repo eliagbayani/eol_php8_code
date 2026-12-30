@@ -206,7 +206,7 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
       source.tsv summary (Nov 28, 2026), on screen and at the end of the report:
         Table 1: source.tsv rows by type (/source, /referenceID, /contributor): already in the master / new, to be added to the master / total
         Table 2: the new /referenceID rows: with DOI / without DOI / total
-        Table 3: the contributor IDs: with a valid identifier / only a made-up EOL URI or hash identifier / other, left out / total
+        Table 3: the contributor IDs: kept: person ID / discarded: made-up EOL URI or hash / discarded: other / total (labels since Dec 31, 2026)
     - New columns: columns of taxon.tsv / trait.tsv not in $GLOBALS['taxon_columns'] / ['trait_columns'] (top of LegacyDwCAMaintenanceAPI.php,
       the columns of the 21 Zenodo TraitBank datasets) are kept, and listed on screen and in the report.
     - Columns in a file's header row that aren't in meta.xml are read too (reported). The association table isn't used.

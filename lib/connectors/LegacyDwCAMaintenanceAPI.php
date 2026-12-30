@@ -1695,7 +1695,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   // (Nov 28, 2026) 3 tables about source.tsv, printed and appended to the report (the report printer sorts lines, so they're written here):
         //   1. source.tsv rows by type (source, referenceID, contributor): already in the master / new, to be added to the master / total
         //   2. the new referenceID rows: with a DOI as identifier / without / total
-        //   3. the contributor IDs: valid (ORCID, FishBase or WoRMS person page) / only a made-up EOL URI or a hash / other left out / total
+        //   3. the contributor IDs: kept (a person ID: ORCID, FishBase or WoRMS person page) / discarded: a made-up EOL URI or a hash / discarded: other / total
+        //      (Dec 31, 2026) relabeled: Jen (ContentImport #39) asked whether the made-up ones are discarded too; both 'discarded' columns are.
         $m = !empty($this->conv_master_found); $n = fn($x) => number_format($x);
         $t1 = array(); foreach(array('source', 'referenceID', 'contributor') as $k) $t1[$k] = array('in' => 0, 'new' => 0);
         $doi = 0; $no_doi = 0;
@@ -1722,12 +1723,13 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $out[] = $row(array('', 'with DOI', 'without DOI', 'total'), $w);
         $out[] = $row(array('/referenceID', $n($doi), $n($no_doi), $n($doi + $no_doi)), $w);
         $out[] = "";
-        $w = array(24, 40, 18, 10);
+        $w = array(18, 36, 18, 10);
         $out[] = "Table 3. Contributors: " . $n($valid + $madeup + $other) . " distinct IDs";
-        $out[] = $row(array('with valid identifier', 'only made-up EOL URI or hash identifier', 'other, left out', 'total'), $w);
+        $out[] = $row(array('kept: person ID', 'discarded: made-up EOL URI or hash', 'discarded: other', 'total'), $w);
         $out[] = $row(array($n($valid), $n($madeup), $n($other), $n($valid + $madeup + $other)), $w);
-        $out[] = "(valid = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, added to source.tsv; "
-               . $n($valid - $with_name) . " not found in the agent table (nor the Terms list), so not in source.tsv)"; // (Dec 2, 2026) clearer; those IDs are listed above and in the report
+        $out[] = "(person ID = an ORCID, a FishBase collaborator page or a WoRMS person page: " . $n($with_name) . " with a name, added to source.tsv; "
+               . $n($valid - $with_name) . " not found in the agent table (nor the Terms list), so not in source.tsv. "
+               . "Discarded IDs are in neither trait.tsv nor source.tsv.)"; // (Dec 2, 2026) clearer; those IDs are listed above and in the report
         echo "\n\nsource.tsv summary\n" . implode("\n", $out) . "\n";
         if($report_file && ($h = @fopen($report_file, 'a'))) {
             fwrite($h, "=============================================================[" . date('Y-m-d') . "]\nsource.tsv summary\n" . implode("\n", $out) . "\n");

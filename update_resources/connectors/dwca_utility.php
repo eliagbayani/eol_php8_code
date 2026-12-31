@@ -15,7 +15,8 @@ php dwca_utility.php _         '{"resource_id": "23073330_Botany_Lite", "task": 
 
 (Dec 31, 2026) "gen_hC_using_pID_and_ancestry": higherClassification merged from the parentNameUsageID chain AND the kingdom..genus columns,
 placed by Katja's rank sequence (ContentImport #54, comments 8229691755, 8230870319). For legacy DwCAs whose columns and parent links complement
-each other; leaves out WoRMS's root Biota, subgenera and placeholders ("NA", "incertae sedis"). See DwCA_Utility::get_higherClassification_merged().
+each other; leaves out WoRMS's root Biota, subgenera and placeholders ("NA", "incertae sedis"), except a group's "incertae sedis" in the
+columns (e.g. WoRMS's "Plantae incertae sedis"): kept for step 3, whose Ancestry Index uses such names; step 7's "ancestry_in_hC": 1 removes it. See DwCA_Utility::get_higherClassification_merged().
 php dwca_utility.php _         '{"resource_id": "Brazilian_Flora", "task": "gen_hC_using_pID_and_ancestry", "resource_type": "legacy_dwca"}'
 php dwca_utility.php _         '{"resource_id": "WoRMS",           "task": "gen_hC_using_pID_and_ancestry", "resource_type": "legacy_dwca"}'
 Their step 7 (process_legacy_dwca.php convert_dwca_to_new_input_files) then takes "ancestry_in_hC": 1.

@@ -1404,6 +1404,12 @@ class DwCA_Utility
               their place on the chain. A value with a non-letter is compared and written as its canonical name (Brazilian Flora's hybrid genus
               "×Butyagrus" is "Butyagrus" on the chain). Left out: blanks, placeholders, the taxon's own name, and a column whose rank the chain already has
               under another name (the chain wins, Katja's general rule; e.g. WoRMS's Dolichodasys: family Redudasyidae, not Cephalodasyidae).
+           (Dec 31, 2026) A group's "incertae sedis" in the columns (hc_group_placeholder(), e.g. WoRMS's "Plantae incertae sedis") is kept, written
+           as is (tags removed): the Ancestry Index maps such names to their group (e.g. "Plantae incertae sedis" -> Plants; 18 of its entries), and
+           without them step 3 lost 20 WoRMS matches (Caldithrix, Aoujgalia, Ressericonella, ...). It keeps its place by its rank but doesn't hold that
+           rank. Only the columns' ones, as in the hC the index was made with (columns only, before Dec 31): one only on the chain can hide an
+           entry that must end the hC (e.g. ".*?\|Chromista\|$" for Chromera, whose parent is "Chromista incertae sedis"), so the chain's are left out.
+           Step 7's "ancestry_in_hC": 1 removes these names from the published higherClassification (conv_keep_trait_taxa()).
            A taxon without a parent link gets the column names only. Returns e.g. 'Plantae|Tracheophyta|Liliopsida|Poales|Poaceae|Bambusoideae|Merostachys|'. */
         static $pos = null; if($pos === null) $pos = array_flip(self::HC_RANK_SEQUENCE);
         $st = &$this->hc_merge_stats;
@@ -1412,7 +1418,7 @@ class DwCA_Utility
         while($p !== '' && isset($this->id_name[$p]) && !isset($seen[$p])) {
             $seen[$p] = '';
             $node = &$this->id_name[$p];
-            if(!isset($node['cN'])) $node['cN'] = self::hc_canonical($node['sN'], (string) @$node['tR']);
+            if(!isset($node['cN'])) $node['cN'] = self::hc_canonical($node['sN'], (string) @$node['tR']); // cached: WoRMS has 462,022 taxa
             $name = $node['cN']; $rank = (string) @$node['tR'];
             $is_top = ($up = trim((string) $node['pID'])) === '' || $up === $p || !isset($this->id_name[$up]);
             if($is_top && in_array($name, self::HC_ROOT_NAMES_LEFT_OUT))            @$st['chain: left out, its top ' . $name]++; // not Brazilian Flora's genus Biota Endl.
@@ -1427,14 +1433,24 @@ class DwCA_Utility
         else @$st[$chain ? 'taxa with a parent chain' : 'taxa whose parents were all left out (column names only)']++;
         // 2. the column names
         if($own = trim((string) @$rec['cN'])) {}
+        elseif(($own = self::hc_group_placeholder((string) @$rec['sN'])) !== '') {} // e.g. the taxon "Plantae incertae sedis" itself
         else $own = self::hc_canonical((string) @$rec['sN'], strtolower(trim((string) @$rec['tR'])));
-        $names = array(); $ranks = array();
-        foreach($chain as $c) { $names[$c[0]] = ''; if($c[1] !== '') $ranks[$c[1]] = ''; }
+        $names = array(); $ranks = array(); // $ranks: the ranks the chain holds (not by a group's "incertae sedis")
+        foreach($chain as $c) { $names[$c[0]] = ''; if($c[1] !== '' && empty($c[2])) $ranks[$c[1]] = ''; }
         $added = 0;
         foreach(self::HC_COLUMN_RANKS as $field => $rank) {
             $v = trim((string) @$rec[$field]);
             if($v === '') continue;
-            if(self::hc_placeholder($v)) { @$st['columns: left out, placeholder (NA, incertae sedis)']++; continue; }
+            if(($g = self::hc_group_placeholder($v)) !== '') { // (Dec 31, 2026) kept for step 3's Ancestry Index (see above)
+                if($g == $own || isset($names[$g])) continue;
+                if(isset($ranks[$rank])) { @$st["columns: left out, a group's \"incertae sedis\" where the chain has a real $rank"]++; continue; }
+                $at = 0;
+                foreach($chain as $k => $c) if(isset($pos[$c[1]]) && $pos[$c[1]] <= $pos[$rank]) $at = $k + 1;
+                array_splice($chain, $at, 0, array(array($g, $rank, 1)));
+                $names[$g] = ''; @$st['columns: kept for name matching, a group\'s "incertae sedis" (step 7 removes it)']++;
+                continue;
+            }
+            if(self::hc_placeholder($v)) { @$st['columns: left out, placeholder (NA, "Incertae sedis" alone)']++; continue; }
             if(preg_match('/[^\p{L}-]/u', $v)) $v = self::hc_canonical($v, $rank); // e.g. Brazilian Flora's hybrid genus "×Butyagrus" -> "Butyagrus", as on the chain
             if($v === '' || $v == $own || isset($names[$v])) continue;
             if(isset($ranks[$rank])) { @$st["columns: left out, the chain has another $rank (the chain wins)"]++; continue; }
@@ -1460,9 +1476,19 @@ class DwCA_Utility
         return $can;
     }
     private static function hc_placeholder($name)
-    {   // (Dec 31, 2026) not a taxon name: "NA" (Brazilian Flora's empty columns) or any "incertae sedis" (e.g. WoRMS's "Caenogastropoda incertae sedis")
+    {   // (Dec 31, 2026) not a taxon name: "NA" (Brazilian Flora's empty columns) or any "incertae sedis" (e.g. WoRMS's "Caenogastropoda incertae sedis";
+        // \s: also with no-break spaces, as WoRMS's "Septemchitonida incertae sedis", which "incertae sedis" alone missed)
         $name = trim((string) $name);
-        return strtoupper($name) === 'NA' || stripos($name, 'incertae sedis') !== false;
+        return strtoupper($name) === 'NA' || preg_match('/incertae\s+sedis/iu', $name);
+    }
+    private static function hc_group_placeholder($name)
+    {   /* (Dec 31, 2026) a group's "incertae sedis", returned as written (HTML tags and entities removed, spaces collapsed), else '':
+           "Plantae incertae sedis", "Achelata <i>incertae sedis</i>" -> "Achelata incertae sedis", "Coccolithophyceae ordo incertae sedis".
+           Not: "Incertae sedis" alone (Brazilian Flora), or a species of one ("Antarcturidae incertae sedis alcicornis Whitelegge, 1904").
+           The Ancestry Index (step 3) maps such names to their group, e.g. "Mollusca incertae sedis" -> Mollusca. */
+        if(stripos((string) $name, 'incertae') === false) return '';
+        $name = preg_replace('/\s+/u', ' ', trim(html_entity_decode(strip_tags((string) $name), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        return preg_match('/^\p{Lu}[\p{L}-]*(?: \p{Ll}+)? (?i:incertae sedis)$/u', $name) ? $name : '';
     }
     private function get_higherClassification_ancestry($rec)
     {

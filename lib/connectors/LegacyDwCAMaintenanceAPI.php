@@ -1059,6 +1059,8 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
                3. the synonyms of every kept taxon. No ancestor rows;
              - the kept rows (and the header) are written without parentNameUsageID, kingdom, phylum, class, order, family and genus
                (ANCESTRY_IN_HC_COLUMNS_OUT). With $keep_all every row is kept, and these columns are still removed;
+             - (Dec 31, 2026) placeholders are removed from higherClassification: any name with "incertae sedis" (and "NA"). Step 1 keeps a
+               group's "incertae sedis" (e.g. "Plantae incertae sedis") only so that step 3 can match the taxon: the Ancestry Index uses them;
              - kept taxa with a blank higherClassification are counted (a warning) and listed in the report.
            Returns the number of taxa kept. */
         if(!($fh = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
@@ -1100,10 +1102,11 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         $left_out = $total - count($keep);
         // pass 2: the kept rows, unchanged (with $ancestry_in_hc: without the columns in ANCESTRY_IN_HC_COLUMNS_OUT); their sources collected
         $drop = array(); $hi = $ix['higherClassification'] ?? null; $blank_hc = array();
+        $ph_rows = 0; $ph_names = array(); // (Dec 31, 2026) placeholders removed from higherClassification: rows, and name => count
         if($ancestry_in_hc) foreach(self::ANCESTRY_IN_HC_COLUMNS_OUT as $c) if(isset($ix[$c])) $drop[$ix[$c]] = $c;
         $part = "$file.part"; $out = null;
         if(!($in = fopen($file, 'r'))) self::conv_exit("Cannot read [$file].");
-        if(($left_out || $drop) && !($out = fopen($part, 'w'))) self::conv_exit("Cannot write [$part].");
+        if(($left_out || $drop || $ancestry_in_hc) && !($out = fopen($part, 'w'))) self::conv_exit("Cannot write [$part].");
         $head = fgets($in);
         if($out) fwrite($out, $drop ? implode("\t", array_diff_key(explode("\t", rtrim($head, "\r\n")), $drop)) . "\n" : $head);
         while(($line = fgets($in)) !== false) {
@@ -1111,8 +1114,17 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             if(count($r) == 1 && $r[0] === '') continue;
             if(!isset($keep[$r[$ti]])) continue;
             if($si !== null) self::conv_collect_source((string) @$r[$si]);
+            $hc_changed = false;
+            if($ancestry_in_hc && $hi !== null && ($h = (string) @$r[$hi]) !== '') {
+                $parts = array();
+                foreach(explode('|', $h) as $s) {
+                    if(preg_match('/incertae\s+sedis/iu', $s) || strtoupper(trim($s)) === 'NA') { @$ph_names[trim($s)]++; $hc_changed = true; } // \s: also a no-break space (WoRMS's "Septemchitonida incertae sedis")
+                    else $parts[] = $s;
+                }
+                if($hc_changed) { $r[$hi] = implode('|', $parts); $ph_rows++; }
+            }
             if($ancestry_in_hc && $hi !== null && trim((string) @$r[$hi]) === '') $blank_hc[$r[$ti]] = (string) @$r[$ix['scientificName'] ?? $ti];
-            if($out) fwrite($out, $drop ? implode("\t", array_diff_key($r, $drop)) . "\n" : $line);
+            if($out) fwrite($out, ($drop || $hc_changed) ? implode("\t", array_diff_key($r, $drop)) . "\n" : $line);
         }
         fclose($in);
         if($out) {
@@ -1132,9 +1144,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         if($ancestry_in_hc) {
             $l = "taxon.tsv: columns removed (\"ancestry_in_hC\": 1, the ancestry is in higherClassification): " . ($drop ? implode(', ', $drop) : 'none (the file has none of ' . implode(', ', self::ANCESTRY_IN_HC_COLUMNS_OUT) . ')');
             echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
+            if($hi !== null) { // (Dec 31, 2026)
+                $l = "taxon.tsv higherClassification: placeholders removed (\"incertae sedis\", NA; step 1 keeps e.g. \"Plantae incertae sedis\" only for step 3's Ancestry Index): "
+                   . ($ph_rows ? $nf(array_sum($ph_names)) . " names (" . $nf(count($ph_names)) . " distinct) in " . $nf($ph_rows) . " rows" : 'none');
+                echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
+                arsort($ph_names);
+                foreach($ph_names as $s => $n) $this->conv_debug["taxon.tsv higherClassification: placeholders removed (name, rows)"]["$s\t$n"] = '';
+            }
             if($hi === null) { $l = "WARNING: taxon.tsv has no higherClassification column, but \"ancestry_in_hC\": 1 was given: the kept taxa have no ancestry."; echo "$l\n"; $this->conv_debug['Counts'][$l] = ''; }
             elseif($blank_hc) {
-                $l = "WARNING: kept taxa with a blank higherClassification (e.g. a kingdom): " . $nf(count($blank_hc));
+                $l = "WARNING: kept taxa with a blank higherClassification (e.g. a kingdom, or a taxon placed only in \"Biota incertae sedis\"): " . $nf(count($blank_hc));
                 echo "$l\n"; $this->conv_debug['Counts'][$l] = '';
                 foreach($blank_hc as $id => $sn) $this->conv_debug["taxon.tsv: kept taxa with a blank higherClassification"]["$id\t$sn"] = '';
             }

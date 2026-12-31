@@ -27,7 +27,8 @@ php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "sour
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "FishBase_TraitBank_1_0.tar.gz", "keep_all_taxa": 1}'
     - (Dec 31, 2026) "ancestry_in_hC": 1 (Brazilian Flora, WoRMS; Katja, ContentImport #54, Dec 30): the ancestry is in higherClassification only.
       No ancestor rows (kept: the taxa with traits, their accepted names, and the synonyms of every kept taxon), and taxon.tsv has no
-      parentNameUsageID, kingdom, phylum, class, order, family or genus column. Their step 1 must be task gen_hC_using_pID_and_ancestry
+      parentNameUsageID, kingdom, phylum, class, order, family or genus column. Placeholders ("incertae sedis", NA) are removed from
+      higherClassification: step 1 keeps a group's "incertae sedis" only for step 3's name matching. Their step 1 must be task gen_hC_using_pID_and_ancestry
       (dwca_utility.php), which builds higherClassification from the parent chain and those columns:
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "Brazilian_Flora_TraitBank_1_0.tar.gz", "ancestry_in_hC": 1}'
 php process_legacy_dwca.php _ '{"task": "convert_dwca_to_new_input_files", "source": "WoRMS_TraitBank_1_0.tar.gz", "ancestry_in_hC": 1}'

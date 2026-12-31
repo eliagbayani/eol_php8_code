@@ -369,7 +369,8 @@ class BrazilianFloraAPI
             case "Tufo": return array('http://purl.obolibrary.org/obo/FLOPO_0900032', 'https://eol.org/schema/terms/tuft');
 
             // case "Área Antrópica": return array('http://purl.obolibrary.org/obo/RO_0002303' ,'http://purl.obolibrary.org/obo/ENVO_00002031');                
-            case "Área Antrópica": return false; //'DISCARD'; the Data Managers leave these out for now (ContentImport #65, Dec 29, 2026). Was RO_0002303 + ENVO_00002031 (obsolete, not in the terms list)
+            case "Área Antrópica": return false; //'DISCARD'; the Data Managers leave these out for now (ContentImport #65, Dec 29, 2026). 
+            // Was RO_0002303 + ENVO_00002031 (obsolete, not in the terms list but doesn't matter since it should be discarded/excluded anyway)
 
             case "Caatinga (stricto sensu)": return array('https://www.wikidata.org/entity/Q295469' ,'https://www.wikidata.org/entity/Q375816');
             case "Campinarana": return array('https://www.wikidata.org/entity/Q295469' ,'https://www.wikidata.org/entity/Q25067050');

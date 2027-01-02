@@ -47,6 +47,9 @@ class BrazilianFloraAPI
         
         require_library('connectors/TraitGeneric');
         $this->func = new TraitGeneric($this->resource_id, $this->archive_builder);
+        // (Jan 2, 2027) stable measurementIDs: leave the citation out of the ID. It ends with "accessed via GBIF.org on [today]" (citation_4MoF),
+        // so every run on a new day gave every trait a new ID. It is the same on every row, so the IDs stay unique. The citation is still written.
+        $this->func->measurementID_fields_left_out = array('bibliographicCitation');
         $this->func->initialize_terms_remapping(); //for DATA-1841 terms remapping
         
         self::process_Distribution($tables['http://rs.gbif.org/terms/1.0/distribution'][0]);

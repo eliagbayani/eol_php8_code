@@ -22,6 +22,9 @@ use \AllowDynamicProperties; //for PHP 8.2
 #[AllowDynamicProperties] //for PHP 8.2
 class TraitGeneric
 {
+    // (Jan 2, 2027) MoF fields a connector leaves out of the generated measurementID, so the same trait keeps its ID from run to run,
+    // e.g. array('bibliographicCitation') when the citation has the run date in it (BrazilianFloraAPI). The fields are still written. Default: none.
+    public $measurementID_fields_left_out = array();
     function __construct($resource_id, $archive_builder, $is_long_type = true)
     {
         $this->resource_id = $resource_id;
@@ -125,7 +128,12 @@ class TraitGeneric
         if($val = @$rec['measurementID']) $m->measurementID = $val; //new Aug 22, 2019
         else {
             // $m->measurementID = Functions::generate_measurementID($m, $this->resource_id, 'measurement', array('occurrenceID', 'measurementType', 'measurementValue')); //3rd param is optional. If blank then it will consider all properties of the extension
-            $m->measurementID = Functions::generate_measurementID($m, $this->resource_id); //3rd param is optional. If blank then it will consider all properties of the extension
+            if($this->measurementID_fields_left_out) { // (Jan 2, 2027) the ID from a copy without those fields; $m keeps them
+                $id_m = clone $m;
+                foreach($this->measurementID_fields_left_out as $field) $id_m->$field = '';
+                $m->measurementID = Functions::generate_measurementID($id_m, $this->resource_id);
+            }
+            else $m->measurementID = Functions::generate_measurementID($m, $this->resource_id); //3rd param is optional. If blank then it will consider all properties of the extension
         }
         
         if(!isset($this->measurement_ids[$m->measurementID])) {

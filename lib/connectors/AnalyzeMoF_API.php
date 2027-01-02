@@ -149,7 +149,8 @@ Every deleted row (Nov 30, 2026): resources/neo4j_analyzed/[resource_id]_analyze
   Rows deleted because their parent was deleted have the reason "its parent or ancestor measurement was deleted".
   (Dec 18, 2026) And its summary: resources/neo4j_analyzed/[resource_id]_analyzed_deleted_rows_summary_[date].tsv, one row per distinct
   measurementType (MoF) or associationType (association) and reason: table, the type, its name and type(s) in the terms list, reason, rows;
-  most rows first. Not written when no row is deleted (and its older dated files are deleted). See write_rows_summary().
+  most rows first. (Jan 2, 2027) Also the term the reason is about (e.g. an undefined measurementValue), with its name and type(s) in the terms
+  list ("not in the terms list"), in 3 columns before rows; columns 3-4 are headed "the type's name in the terms list", "the type in the terms list as". Not written when no row is deleted (and its older dated files are deleted). See write_rows_summary().
   (Dec 19, 2026) The warning-rows report gets one too, the same way: [resource_id]_analyzed_warning_rows_summary_[date].tsv (warning, not reason).
 Every row kept with a warning (Dec 6, 2026): resources/neo4j_analyzed/[resource_id]_analyzed_warning_rows_[date].tsv (every run, like the deleted rows), same columns
   with "warning" instead of "reason". Today: a measurementValue that is a `measurement` term in the terms list, not a `value` term; and
@@ -183,8 +184,12 @@ class AnalyzeMoF_API
     const WARNING_ROWS_COLUMNS = array('table', 'measurementID or associationID', 'occurrenceID', 'measurementType or associationType', 'measurementValue or targetOccurrenceID', 'parentMeasurementID', 'warning');
     const REFERENCES_DOI_COLUMNS = array('old_identifier', 'status', 'DOI_URL', 'new_identifier', 'full_reference');
     // (Dec 18, 2026) the deleted-rows summary, see write_rows_summary(); (Dec 19, 2026) and the warning-rows summary
-    const DELETED_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', 'name in the terms list', 'in the terms list as', 'reason', 'rows');
-    const WARNING_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', 'name in the terms list', 'in the terms list as', 'warning', 'rows');
+    // (Jan 2, 2027) clearer: columns 3-4 say they are about the type (column 2), and the term the reason or warning is about gets its own 3 columns
+    // (Brazilian Flora: type RO_0002303 "habitat" is in the list; the term missing is the value ENVO_00002031, which was only inside the reason)
+    const DELETED_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', "the type's name in the terms list", 'the type in the terms list as', 'reason',
+        'term the reason is about', "that term's name in the terms list", 'that term in the terms list as', 'rows');
+    const WARNING_SUMMARY_COLUMNS = array('table', 'measurementType or associationType', "the type's name in the terms list", 'the type in the terms list as', 'warning',
+        'term the warning is about', "that term's name in the terms list", 'that term in the terms list as', 'rows');
     // (Dec 19, 2026) rule 4 exception: the datasets (base resource_id => name) whose associations with an undefined associationType are kept, not
     // deleted, and reported in the warning-rows report and its summary. GloBI: its 595 such rows (Dec 18, 2026) are kept for the DMs to recode.
     const KEEP_UNDEFINED_ATYPE = array('globi_assoc' => 'GloBI');
@@ -697,6 +702,9 @@ class AnalyzeMoF_API
            (Dec 18, 2026) the deleted-rows report summed up: one row per distinct measurementType (MoF) or associationType (association) and
            reason, with the type's name and type(s) in the terms list and its number of rows; by table, most rows first. E.g. for GloBI:
              association  http://purl.obolibrary.org/obo/RO_0002303  habitat  measurement  Undefined aType: http://purl.obolibrary.org/obo/RO_0002303  555
+           (Jan 2, 2027) with the term the reason is about, its name and type(s) in the terms list, before rows. E.g. Brazilian Flora (the type is
+           in the list; its value isn't):
+             MoF  .../RO_0002303  habitat  measurement  Undefined mValue (not in the terms list): .../ENVO_00002031  .../ENVO_00002031  (blank)  not in the terms list  6971
            -> the deleted-rows report's name with "_deleted_rows_summary_" (same folder, same date). Read from the report itself, so it can also
            be made for an existing report: new AnalyzeMoF_API(false, [resource_id]_analyzed, '') -> write_rows_summary([its file]).
            No deleted row: no file, and the summary's older dated files are deleted. Returns true when written. */
@@ -738,7 +746,11 @@ class AnalyzeMoF_API
         foreach($groups as $key => $rows) {
             list($table, $type, $why) = explode("\t", $key, 3);
             $as = $type === '' ? '' : self::term_type_list($type);
-            fwrite($out, implode("\t", array($table, $type, (string) @$this->eol_term_names[$type], $type === '' ? '' : ($as !== '' ? $as : 'not in the terms list'), $why, $rows)) . "\n");
+            $terms = self::summary_reason_terms($why); // (Jan 2, 2027) the term(s) the reason is about, with their name and type(s) in the terms list
+            $t_names = array(); $t_as = array();
+            foreach($terms as $u) { $t_names[] = (string) @$this->eol_term_names[$u]; $t_as[] = ($x = self::term_type_list($u)) !== '' ? $x : 'not in the terms list'; }
+            fwrite($out, implode("\t", array($table, $type, (string) @$this->eol_term_names[$type], $type === '' ? '' : ($as !== '' ? $as : 'not in the terms list'), $why,
+                implode(' | ', $terms), implode(' | ', $t_names), implode(' | ', $t_as), $rows)) . "\n");
         }
         fclose($out);
         // (Dec 21, 2026) a plain table (no "# Run:" lines); what it sums up goes in the debug report's "Reports of this run" (when run by analyze_MoF)
@@ -747,6 +759,16 @@ class AnalyzeMoF_API
             . "), summed up in " . number_format(count($groups)) . " rows, one per type and $col: " . basename($summary)] = '';
         if($ok) echo "\n" . ($warn ? "Rows kept with a warning" : "Deleted rows") . " by type and $col: [$summary]\n";
         return $ok;
+    }
+    private static function summary_reason_terms($why)
+    {   /* (Jan 2, 2027) for the summaries' "term the reason is about": the first URI of each part of a reason or warning ("; " between parts), e.g.
+             "Undefined mValue (not in the terms list): http://purl.obolibrary.org/obo/ENVO_00002031" -> ENVO_00002031's URI
+             "Q1759450 https://www.wikidata.org/entity/Q3770571 (polyphenism) is in the terms list as measurement, not value, but it was kept (column ...)" -> Q3770571's
+           (a "(column [URI])" is where the value was, not the term). A part without a URI (e.g. "its parent or ancestor measurement was deleted") adds none. */
+        $terms = array();
+        foreach(explode('; ', (string) $why) as $part)
+            if(preg_match('~https?://[^\s;,)]+~', $part, $m)) $terms[rtrim($m[0], '.')] = '';
+        return array_keys($terms);
     }
     // (Dec 18, 2026) what an "Undefined ..." term should have been, for its reason (why_undefined())
     const UNDEFINED_EXPECTED = array('Undefined aType' => 'an association term', self::KEPT_ATYPE_KEY => 'an association term', 'Undefined mValue' => 'a value or measurement term',

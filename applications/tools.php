@@ -24,5 +24,7 @@ echo '<a href="../reference_maintenance/main.php">Reference Maintenance (TraitBa
 
 echo '<a href="../full_reference_search/main.php">Full Reference Search</a> | <br><br>';
 
+echo '<a href="../add_taxonRank_2taxon_tsv/main.php">Add taxonRank to taxon.tsv</a> | <br><br>';
+
 echo "{".$GLOBALS['ENV_NAME']."}";
 ?>

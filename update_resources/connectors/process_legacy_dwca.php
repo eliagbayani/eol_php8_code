@@ -131,6 +131,8 @@ php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "
 php process_legacy_dwca.php _ '{"task": "remove_fishbase_year_zero", "source": "fishbase.tar.gz", "apply": 1}'  //fixes it; backup: fishbase.tar.gz.bak_YYYYmmdd
     - (Dec 1, 2026) the citation for the MoF's source values: update_resources/connectors/files/legacy_dwca_source_citations.tsv (in git), columns
       name, source_citation; one row per dataset, name = the convert's [name] (the output folder's [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase.
+      (Jan 2, 2027) An optional 3rd column, based_from: where the citation comes from, for people only. This file is the only copy (the one in
+      unmappable_reference_identifiers/source_citations/ is removed); on GitHub: eliagbayani/eol_php8_code, the same path.
       With a row, every value of the MoF's source column ("|"-separated parts) also goes into source.tsv, once, as identifier, with that citation.
       In the citation, "DD MMM YYYY" becomes the run date (e.g. 1 Dec 2026), "MM/YYYY" the month/year (e.g. 12/2026), any other "YYYY" the year.
       A source value that is already a reference keeps its reference citation. taxon.tsv's source isn't included. They count as /source in Table 1.

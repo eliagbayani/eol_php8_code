@@ -2111,7 +2111,9 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
         fclose($h);
         return $out;
     }
-    const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv'; // (Dec 1, 2026) in git; columns: name, source_citation
+    // (Dec 1, 2026) in git; columns: name, source_citation. (Jan 2, 2027) and an optional 3rd, based_from: where the citation comes from (e.g. the
+    // source's "how to cite" page), for people only; not read. It is the only copy: the one in unmappable_reference_identifiers/source_citations/ is gone.
+    const SOURCE_CITATIONS_FILE = 'update_resources/connectors/files/legacy_dwca_source_citations.tsv';
     private function conv_lookup_source_citation($name)
     {   // (Dec 1, 2026) this dataset's citation for its MoF source values: the row whose "name" is the convert's [name] (the output folder's
         // [name]_TraitBank), e.g. 13318109_AmphibiaWeb or FishBase. No row: '' (the source values aren't in source.tsv; the report says so).
@@ -2125,7 +2127,7 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
             $line = rtrim($line, "\r");
             if($i == 0 || trim($line) === '') continue; // header, blank line
             $tmp = explode("\t", $line);
-            if(count($tmp) != 2) exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": needs exactly 2 tab-separated columns (name, source_citation): [$line]\n");
+            if(count($tmp) < 2 || count($tmp) > 3) exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": needs 2 or 3 tab-separated columns (name, source_citation, based_from): [$line]\n");
             $key = trim($tmp[0]);
             if(isset($found[$key])) exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": name [$key] is already on line " . $found[$key] . ".\n");
             if(trim($tmp[1]) === '') exit("\nERROR: " . self::SOURCE_CITATIONS_FILE . " line " . ($i+1) . ": blank source_citation for [$key].\n");

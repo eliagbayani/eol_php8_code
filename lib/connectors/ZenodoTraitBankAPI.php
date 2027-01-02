@@ -1061,7 +1061,10 @@ class ZenodoTraitBankAPI
         $this->last_upload_status says why: 'draft', 'published', 'dry_run', 'unchanged' (Zenodo already has this exact file; not an error)
         or 'error'. If something fails before publishing, the new draft is discarded, so a leftover draft won't block the next run.
         (Dec 21, 2026) If Zenodo's answer to "new version" is an error, or the new draft can't be read, the draft (if Zenodo made one) can't
-        be discarded: it is left, and the next run reuses it (see find_untouched_zenodo_draft()). Both are tried for about 2 minutes first. */
+        be discarded: it is left, and the next run reuses it (see find_untouched_zenodo_draft()). Both are tried for about 2 minutes first.
+        (Jan 2, 2027) A draft that already has exactly this run's files (the draft of a run before, e.g. the same command without 'publish')
+        is reused too: its files aren't uploaded again, its metadata is set again (the same), and with 'publish' it is published. Before,
+        "run again with 'publish' => true" stopped there, as the draft's files were no longer the latest version's (Brazilian Flora, Jan 2). */
         $this->last_upload_status = 'error';
         $publish  = !empty($options['publish']);
         $filename = $options['filename'] ?? basename($local_file);
@@ -1122,6 +1125,7 @@ class ZenodoTraitBankAPI
         }
 
         // 2. new-version draft. Zenodo returns the original record, with the draft at links.latest_draft
+        $has_ours = false; // (Jan 2, 2027) true: the reused open draft already has this run's files
         [$code, $res] = $this->zenodo_api_request('POST', "$domain/api/deposit/depositions/$record_id/actions/newversion", $token);
         if ($code == 201) {
             $draft_url = $res['links']['latest_draft'] ?? null;
@@ -1130,7 +1134,8 @@ class ZenodoTraitBankAPI
         else { // e.g. an open draft is left from an earlier run (Zenodo can create the draft and still answer with an error) -> reuse it, if untouched
             // (Dec 21, 2026) and look a few times: a draft Zenodo has just made can take a while to show in its list of drafts
             echo "Zenodo could not create a new version (HTTP $code): " . $this->zenodo_error_message($res) . "\nLooking for an open draft of this dataset...\n";
-            if (!($draft_url = $this->find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, self::ZENODO_DRAFT_TRIES))) {
+            $final = self::draft_files_after_upload($latest['files'], $options['remove_files'] ?? array(), $md5s); // (Jan 2, 2027)
+            if (!($draft_url = $this->find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, self::ZENODO_DRAFT_TRIES, $final, $has_ours))) {
                 echo "ERROR: Cannot create a new version. Nothing was uploaded.\n" . self::leftover_draft_note($domain);
                 return false;
             }
@@ -1158,8 +1163,10 @@ class ZenodoTraitBankAPI
             return false;
         };
 
+        // (Jan 2, 2027) the draft of a run before, with exactly this run's files: 2b and 3 are already done
+        if ($has_ours) echo "Its files are already this run's (" . implode(', ', array_keys($uploads)) . ", same MD5s): not uploaded again.\n";
         // 2b. remove other files asked for ('remove_files'), e.g. the old name of a renamed file
-        $remove = array_values(array_diff((array) ($options['remove_files'] ?? array()), array_keys($uploads)));
+        $remove = $has_ours ? array() : array_values(array_diff((array) ($options['remove_files'] ?? array()), array_keys($uploads)));
         foreach ($remove as $old) {
             $hit = array_values(array_filter($draft['files'] ?? array(), fn($f) => ($f['filename'] ?? '') === $old));
             if (!$hit) return $discard("[$old] (remove_files) is not in the draft");
@@ -1169,8 +1176,8 @@ class ZenodoTraitBankAPI
         }
 
         // 3. replace the file: delete the copy that came from the previous version, then upload ours
-        if (!($bucket = $draft['links']['bucket'] ?? null)) return $discard("The draft has no upload (bucket) link");
-        foreach ($uploads as $up_name => $up_path) { // (Dec 9, 2026) each file of this version ('also_files' too)
+        if (!$has_ours && !($bucket = $draft['links']['bucket'] ?? null)) return $discard("The draft has no upload (bucket) link");
+        foreach ($has_ours ? array() : $uploads as $up_name => $up_path) { // (Dec 9, 2026) each file of this version ('also_files' too)
             foreach ($draft['files'] ?? array() as $f) {
                 if (($f['filename'] ?? '') !== $up_name) continue;
                 [$code, $res] = $this->zenodo_api_request('DELETE', "$domain/api/deposit/depositions/$draft_id/files/" . $f['id'], $token);
@@ -1602,9 +1609,23 @@ class ZenodoTraitBankAPI
         $last = self::last_auto_upload_line($description);
         return $last !== null && $last['tool'] === self::DM_ZENODO_TOOL && $last['record'] !== '' && $last['record'] === (string) $record_id;
     }
-    private function find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, $tries = 1)
+    static function draft_files_after_upload($latest_files, $remove, $md5s)
+    {   /* (Jan 2, 2027) the files (name => md5) a new-version draft has once this run's uploads are done: the latest version's ($latest_files,
+           Zenodo's 'key' and 'checksum'), minus $remove ('remove_files', unless uploaded), with $md5s (name => md5) added or replacing. */
+        $md5 = fn($s) => strtolower(preg_replace('/^md5:/i', '', (string) $s));
+        $out = array();
+        foreach ((array) $latest_files as $f) $out[(string) ($f['key'] ?? '')] = $md5($f['checksum'] ?? '');
+        foreach ((array) $remove as $old) if (!isset($md5s[$old])) unset($out[$old]);
+        foreach ($md5s as $name => $m) $out[$name] = strtolower((string) $m);
+        ksort($out);
+        return $out;
+    }
+    private function find_untouched_zenodo_draft($domain, $token, $concept_id, $latest, $tries = 1, $ours = null, &$is_ours = null)
     {   // the open (unpublished) draft of $concept_id in our Zenodo account, only if nobody has changed its files yet,
         // i.e. it has exactly the files of the latest published version ($latest from get_zenodo_info_using_conceptID()). Returns its API url, or false.
+        // (Jan 2, 2027) or it has exactly $ours (name => md5, draft_files_after_upload()): this run's files, uploaded by a run before
+        // (e.g. the same command without "publish"). Then $is_ours = true, and the caller doesn't upload them again.
+        $is_ours = false;
         // (Dec 21, 2026) $tries: how many times to look while none is listed (or the list can't be read), $this->zenodo_wait_seconds apart:
         // a draft Zenodo has just made can take a while to show in the list. On Dec 21 a "new version" request took about 50 s; the draft
         // it made wasn't found at once, so the master was not uploaded and the draft was left (it was reused by the next run).
@@ -1627,7 +1648,12 @@ class ZenodoTraitBankAPI
         $have = array(); foreach ($d['files'] ?? array() as $f)  $have[$f['filename'] ?? ''] = $md5($f['checksum'] ?? '');
         $want = array(); foreach ($latest['files'] as $f)         $want[$f['key'] ?? '']      = $md5($f['checksum'] ?? '');
         ksort($have); ksort($want);
-        if ($have !== $want) { echo "The open draft {$d['id']} has been changed (its files differ from the latest version), so it was not touched: $html\nFinish or discard it on Zenodo, then run again.\n"; return false; }
+        if ($ours !== null) { // (Jan 2, 2027) the draft of a run before, with this run's files
+            $o = array(); foreach ((array) $ours as $n => $m) $o[(string) $n] = strtolower((string) $m);
+            ksort($o);
+            if ($have === $o) { $is_ours = true; echo "Reusing the open draft {$d['id']} (created {$d['created']}): it already has this run's files, from a run before: $html\n"; return $url; }
+        }
+        if ($have !== $want) { echo "The open draft {$d['id']} has been changed (its files differ from the latest version" . ($ours !== null ? " and from this run's" : '') . "), so it was not touched: $html\nFinish or discard it on Zenodo, then run again.\n"; return false; }
         echo "Reusing the open draft {$d['id']}, unchanged since it was created ({$d['created']}): $html\n";
         return $url;
     }
@@ -1635,7 +1661,7 @@ class ZenodoTraitBankAPI
     {   // (Dec 21, 2026) after a failed "new version": Zenodo may have made the draft anyway. It isn't a problem: the next run finds it
         // and reuses it, as long as nobody has changed its files.
         return "NOTE: Zenodo may have made a new-version draft anyway (see $domain/me/uploads). Leave it: the next run reuses it, "
-             . "if its files are still those of the latest version. Run the same command again.\n";
+             . "if its files are still those of the latest version (or already this run's). Run the same command again.\n";
     }
     private function zenodo_record_dates($domain, $record_id, $token)
     {   /* (Dec 1, 2026) the Dates of a published record, complete, in the deposit API's form: array(array('start', 'end', 'type'[, 'description'])).

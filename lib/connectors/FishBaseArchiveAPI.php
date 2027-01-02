@@ -25,9 +25,15 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
         $this->test_run = $test_run;
         // $this->fishbase_data = LOCAL_HOST."/cp/FishBase/fishbase_in_folder.zip";
         // $this->fishbase_data = LOCAL_HOST."/cp/FishBase/fishbase_not_in_folder.zip";
-        // $this->fishbase_data = LOCAL_HOST."/cp/FishBase/fishbase.zip";
-        $this->fishbase_data = "https://www.fishbase.us/FB_data_for_EOL/fishbase.zip"; //temporarily not available, until further notice by FishBase
+
+        // $this->fishbase_data = "https://www.fishbase.us/FB_data_for_EOL/fishbase.zip"; //temporarily not available, until further notice by FishBase
         // $this->fishbase_data = "http://editors.eol.org/other_files/FishBase/fishbase.zip"; //given directly by FishBase staff and since they don't have hosting ability atm, we're hosting it.
+
+        // /*
+        // Ask FishBase to exempt /FB_data_for_EOL/ from the Cloudflare check. That folder exists only for EOL, so they may agree. This is the lasting fix, since scheduled Jenkins runs could then download it again.        
+        $this->fishbase_data = LOCAL_HOST."/cp/FishBase/fishbase.zip"; //use this until FishBase responds to our request. 
+        // */
+
         if($this->test_run) $this->fishbase_data = "http://dl.dropbox.com/u/7597512/FishBase/fishbase_not_in_folder.zip";
         $this->text_path = array();
         $this->TEMP_FILE_PATH = "";
@@ -154,11 +160,13 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
     
     private function get_ref_details_from_fishbase_and_create_ref($ref_id)
     {
-        $url = 'http://www.fishbase.org/references/FBRefSummary.php?ID=' . $ref_id;
+        $url = 'https://www.fishbase.org/references/FBRefSummary.php?ID=' . $ref_id; //kept as the reference's uri
         $options = $this->download_options;
         $options['download_wait_time'] = 1000000;
-        $options['expire_seconds'] = 60*60*24*30*3; //3 months
-        if($html = Functions::lookup_with_cache($url, $options)) {
+        $options['expire_seconds'] = false; //60*60*24*30*3; //3 months
+        /* Jan 2, 2027: www.fishbase.org (and .us) now answer scripts with a Cloudflare challenge (HTTP 403, cf-mitigated: challenge).
+           www.fishbase.se serves the same page without it, so fetch from there. */
+        if($html = Functions::lookup_with_cache(str_replace('www.fishbase.org', 'www.fishbase.se', $url), $options)) {
             if(preg_match("/Citation<\/td>(.*?)<\/td>/ims", $html, $arr)) {
                 $fb_full_ref = self::clean_html(strip_tags($arr[1]));
                 
@@ -198,7 +206,10 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
     
     private function get_fishbase_remote_citation()
     {
-        if($html = Functions::lookup_with_cache('http://www.fishbase.org/summary/citation.php', $this->download_options)) {
+        // if($html = Functions::lookup_with_cache('http://www.fishbase.org/summary/citation.php', $this->download_options)) {
+        /* Jan 2, 2027: www.fishbase.org now answers scripts with a Cloudflare challenge (HTTP 403), and then every trait row would get an empty bibliographicCitation.
+           www.fishbase.se serves the same page without it. */
+        if($html = Functions::lookup_with_cache('https://www.fishbase.se/summary/citation.php', $this->download_options)) {
             if(preg_match("/Cite FishBase itself as(.*?)<p /ims", $html, $arr)) {
                 $temp = $arr[1];
                 $temp = str_ireplace(".<br>", ". ", $temp);
@@ -862,6 +873,7 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
                 $line = str_ireplace("\	", "", $line); //manual adjustment
                 $line = trim($line);
                 $values = explode($separator, $line);
+                if(preg_match(self::CONTROL_CHARS, $line)) $values = array_map(array($this, 'clean_control_chars'), $values); //Jan 2, 2027: traitbank/traitbank#13
                 $i = 0;
                 $temp = array();
                 $continue_save = false;
@@ -1251,7 +1263,28 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
     private function clean_html($html)
     {
         $html = str_ireplace(array("\n", "\r", "\t", "\o", "\xOB", "\11", "\011"), "", trim($html));
+        $html = self::clean_control_chars($html); //Jan 2, 2027: traitbank/traitbank#13
         return Functions::remove_whitespace($html);
+    }
+
+    /* Jan 2, 2027: traitbank/traitbank#13 (reported by Jorrit Poelen)
+    FishBase text copied from PDFs has stray control characters, e.g. "off\x1E eastern Australia", "Mid\x02Atlantic Ridge".
+    They break tools that read the TraitBank files. What they stand for, as seen in the FishBase data:
+        \x01 \x02        a hyphen: "Mid\x02Atlantic" -> "Mid-Atlantic", "P1\x01P2" -> "P1-P2", "13.7\x01-17.7" -> "13.7-17.7"
+        \x1D \x1E \x1F   the "fi" ligature: "adipose \x1Dn" -> "adipose fin", "scorpion\x1Fsh" -> "scorpionfish";
+                         but leftover junk right after "fi" or before a space: "fi\x1En" -> "fin", "off\x1E eastern" -> "off eastern"
+        anything else    a space
+    Tab, newline and carriage return are left alone here: they are handled by the file reading. */
+    const CONTROL_CHARS = '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/';
+    private function clean_control_chars($str)
+    {
+        if(!preg_match(self::CONTROL_CHARS, $str)) return $str;
+        $str = trim($str, "\x00..\x1F\x7F ");                           //at the start or end: just remove
+        $str = preg_replace('/-?[\x01\x02]-?/', '-', $str);             //hyphen
+        $str = preg_replace('/(?<=fi)[\x1D-\x1F]|[\x1D-\x1F](?=\s|$)/', '', $str); //junk after "fi" or before a space
+        $str = preg_replace('/[\x1D-\x1F]/', 'fi', $str);               //"fi" ligature
+        $str = preg_replace(self::CONTROL_CHARS, ' ', $str);            //anything else
+        return trim(preg_replace('/ {2,}/', ' ', $str));
     }
 
 }

@@ -426,6 +426,12 @@ class FishBaseArchiveAPI extends ContributorsMapAPI
     {
         require_library('connectors/TraitGeneric');
         $this->func = new TraitGeneric($this->resource_id, $this->archive_builder);
+        // (Jan 2, 2027) stable measurementIDs: leave the citation out of the ID, as for Brazilian Flora. It is FishBase's "Cite FishBase
+        // itself as" line (get_fishbase_remote_citation()), which ends with its version date ("... www.fishbase.org, ( 06/2026 )"), so each
+        // new FishBase version gave every trait a new ID (02/2026 -> 06/2026 on Jan 2, 2027). It is the same on every row, so the IDs stay
+        // unique (tested on build 55's 42.tar.gz: 178,060 IDs, all unique). The citation is still written. The recoding step
+        // (MetaRecodingAPI, 42_meta_recoded) keeps these IDs.
+        $this->func->measurementID_fields_left_out = array('bibliographicCitation');
         $this->func->initialize_terms_remapping(); //for DATA-1841 terms remapping
         
         /*

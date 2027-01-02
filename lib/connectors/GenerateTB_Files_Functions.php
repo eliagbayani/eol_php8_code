@@ -7,7 +7,17 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
 {
     public $compatibleAncestors_file = "https://github.com/eliagbayani/EOL-connector-data-files/raw/refs/heads/master/neo4j_tasks/AncestryIndex_compatibleAncestors.tsv";
 
+    private $input_headers_cache = array(); // see input_headers()
+
     function __construct() {}
+    private function input_headers($basename)
+    {   /* (Jan 2, 2027) the column names of the Data Managers' file [basename] ('taxon' or 'traits'; get_headers()), read once per run and kept.
+           They were read again for every taxon and every trait row, each time with a search of the input_files/ folder: for TRY plant traits
+           97,695 + 514,739 reads, and "Using [trait.tsv] for [traits]" printed 514,739 times, once per trait row (Jenkins build 34, Jan 2, 2027;
+           get_generic_file_path() prints it when the file's name is another form of the one asked for). The file doesn't change during the run. */
+        if(!array_key_exists($basename, $this->input_headers_cache)) $this->input_headers_cache[$basename] = self::get_headers($this->concept_id, $basename);
+        return $this->input_headers_cache[$basename];
+    }
     function write_Taxon_input_file($taxon_info)
     {   //print_r($taxon_info); exit("\nelix 1\n");
         /*Array(
@@ -25,7 +35,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
             [superfamily] => 
             [source_taxonID] => Acanthophoenix crinita
         )*/
-        $headers = self::get_headers($this->concept_id, 'taxon');
+        $headers = $this->input_headers('taxon'); // (Jan 2, 2027) read once per run, not once per taxon
         // /* New
         if(!in_array('taxonKey', $headers)) $headers = $this->insert_array($headers, 'taxonKey', 'scientificName');
         // */
@@ -398,7 +408,7 @@ class GenerateTB_Files_Functions extends ZenodoTraitBankAPI
             $save = array();
 
             // /* version 2
-            $headers = self::get_headers($this->concept_id, 'traits'); //print_r($headers); exit("\nelix 2\n");
+            $headers = $this->input_headers('traits'); // (Jan 2, 2027) read once per run, not once per trait row //print_r($headers); exit("\nelix 2\n");
             // (Dec 9, 2026) a dataset with associations: the 3 target columns, after measurementType if traits.tsv doesn't have them.
             // On every row (blank on trait rows), so all rows have the same columns as the header row.
             if(@$this->with_associationsYN) {

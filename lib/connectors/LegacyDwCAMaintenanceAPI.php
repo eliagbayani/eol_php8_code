@@ -630,11 +630,16 @@ class LegacyDwCAMaintenanceAPI extends ZenodoTraitBankAPI
     {   /* (Dec 21, 2026) the description of a new processed version: the copied one, without our lines from an earlier processed version
            (the separator line right before them, "... converted from record: N.", "Source record: ...", and "How to open the files" with its
            checksums.sha256 part), then $block before the "auto uploaded by" lines at the bottom (or at the end). The "auto uploaded by" lines
-           (the history) are kept, and so is a separator of the dataset's own (one not followed by our line). */
+           (the history) are kept, and so is a separator of the dataset's own (one not followed by our line).
+           (Jan 2, 2027) "How to open the files" is removed only as our whole block: from its heading to "... reported as <code>OK</code>.</p>",
+           with no other such heading in between. A shorter one of the dataset's own (TRY plant traits, since record 25577793: only the gunzip
+           part, for Taxon.tsv.gz and Traits.tsv.gz) is kept. Before, the removal started at that one's heading and ran to the end of ours: both
+           were removed, and the dataset's separator line was left right before ours (two separator lines in a row). */
         $dash = '(?:—|&mdash;|&#8212;|&#x2014;)'; // how Zenodo may store the em dash
         $desc = preg_replace('~\s*(?:<p>\s*' . $dash . '{10,}\s*</p>\s*)?<p>[^<]*converted from record:\s*\d+\.?\s*</p>~iu', '', (string) $desc);
         $desc = preg_replace('~\s*<p>\s*Source record:.*?</p>~is', '', $desc);
-        $desc = preg_replace('~\s*<p><strong>How to open the files</strong></p>.*?reported as <code>OK</code>\.</p>~s', '', $desc);
+        $heading = '<p><strong>How to open the files</strong></p>';
+        $desc = preg_replace('~\s*' . preg_quote($heading, '~') . '(?:(?!' . preg_quote($heading, '~') . ').)*?reported as <code>OK</code>\.</p>~s', '', $desc);
         $desc = rtrim($desc);
         if(($i = strpos($desc, '<p>-(auto uploaded by')) !== false) return rtrim(substr($desc, 0, $i)) . $block . "\n" . substr($desc, $i);
         return $desc . $block;
